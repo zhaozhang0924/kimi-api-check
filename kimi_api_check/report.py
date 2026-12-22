@@ -180,11 +180,11 @@ def _svg_radar_11_dimensions(dims: List[Dict[str, Any]]) -> str:
     """Doc-2-style 11-dimension compatibility radar chart (0-100%)."""
     if not dims:
         return ""
-    size = 330
-    cx, cy, r_max = 165.0, 165.0, 108.0
+    w, h = 420, 340
+    cx, cy, r_max = 210.0, 172.0, 102.0
     n = len(dims)
     lines = [
-        f'<svg viewBox="0 0 {size} {size}" width="100%" height="{size}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="11维度兼容性雷达图">',
+        f'<svg viewBox="0 0 {w} {h}" width="100%" height="{h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="11维度兼容性雷达图">',
     ]
     # Concentric polygons (25%, 50%, 75%, 100%)
     for pct in (25, 50, 75, 100):
@@ -637,9 +637,9 @@ def render_html(run_data: Dict[str, Any]) -> str:
     for c in cases:
         st_label = {"passed": "通过", "failed": "失败", "observed": "观察", "skipped": "跳过", "blocked": "阻塞"}.get(c["status"], c["status"])
         case_rows.append(
-            f"<tr><td class='mono'>{_esc(c['case_id'])}</td><td class='case-name'>{_esc(c['name'])}</td>"
-            f"<td class='mono'>{_esc(c['protocol'])}</td><td class='mono'>{_esc(c['dimension'])}</td>"
-            f"<td>{_esc(c['level'])}</td><td>{_badge_html(c['status'], st_label)}</td>"
+            f"<tr><td class='mono nowrap'>{_esc(c['case_id'])}</td><td class='case-name'>{_esc(c['name'])}</td>"
+            f"<td class='mono nowrap'>{_esc(c['protocol'])}</td><td class='mono nowrap'>{_esc(c['dimension'])}</td>"
+            f"<td class='nowrap'>{_esc(c['level'])}</td><td>{_badge_html(c['status'], st_label)}</td>"
             f"<td class='num'>{c.get('http_status') or '—'}</td><td class='num'>{_fmt_ms(c.get('e2e_ms'))}</td>"
             f"<td class='num'>{_fmt_ms(c.get('ttft_ms'))}</td><td class='num'>{_fmt_ms(c.get('tpot_ms'))}</td>"
             f"<td class='num'>{c.get('output_tokens') if c.get('output_tokens') is not None else '—'}</td>"
@@ -754,6 +754,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
   .data-table tr:last-child td {{ border-bottom: none; }}
   .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }}
+  .nowrap {{ white-space: nowrap; }}
   .fw600 {{ font-weight: 600; }}
   .small-cell {{ font-size: 11.5px; color: #4b5563; max-width: 320px; word-break: break-word; }}
   .case-name {{ max-width: 280px; word-break: break-word; }}
@@ -768,6 +769,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
   .tile-block {{ background: #7c3aed; }}
   .tile-skip {{ background: #cbd5e1; }}
   .empty-chart {{ padding: 20px; text-align: center; color: var(--muted); background: #f9fafb; border-radius: 8px; }}
+  @page {{ margin: 10mm; }}
   @media print {{
     body {{ background: #ffffff; padding: 10px; font-size: 11.5px; }}
     .card {{ box-shadow: none; }}
@@ -1016,7 +1018,7 @@ def render_pdf_from_html(html_path: Path, pdf_path: Path) -> Tuple[bool, str]:
         "--disable-gpu",
         "--no-sandbox",
         "--disable-dev-shm-usage",
-        "--print-to-pdf-no-header",
+        "--no-pdf-header-footer",
         f"--print-to-pdf={pdf_path.resolve()}",
         html_path.resolve().as_uri(),
     ]
