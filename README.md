@@ -3,7 +3,7 @@
 面向 **Kimi K3.1 Pro** 供应商与第三方接入网关的生产级 API 自动化验收工具 + 标准 Agent Skill。
 
 - **零外部依赖**：核心全量采用 **Python 3.12 标准库** 实现，无需安装 `httpx` / `requests` / `matplotlib` 等任何第三方 pip 包，在 `knl-pc` 及任意 Linux/macOS 主机开箱即用。
-- **强制远端执行与监控**：内置 `remote-run` 一键同步至 `knl-pc` 远端执行验证、压测与 `/proc` 主机资源监控（证明零客户端瓶颈），API Key 仅通过 SSH `stdin` 传入远端内存，绝不落盘、不进 `ps` 参数、不留日志。
+- **双模式执行与主机监控**：既支持 `verify` 在当前主机直接执行验收与监控，也支持 `remote-run` 一键同步至 `knl-pc`（或任意 SSH 压测机）远端执行、采样 `/proc` 主机资源监控（证明零客户端瓶颈）并拉回报告；API Key 仅通过环境变量 / SSH `stdin` 传入内存，绝不落盘、不进 `ps` 参数、不留日志。
 - **双标准全覆盖**：
   - **第一部分（置顶 — 对方要求）**：完整落实《Kimi-K3.1-Pro 供应商自测基线标准》全部要求（4 项自测准出 Checklist、TTFT 5 档/快速 3 档冷请求、TPOT avg/P50/P90、70k Warm→30s→Probe 缓存命中率与 TTL、14 项功能达标与兼容性对齐分列验收、`arxivmath` 效果基线）。
   - **第二部分（置后 — 我方扩展数据）**：完整覆盖《92 项复测报告》全部 92 项 Chat 缺陷用例 + 23 项 Doc 1 扩展及 Responses/Messages 三协议用例（共 **115 项**）、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点压测、无缝融合 [`yuanji-sla-benchmark`](https://github.com/zhaozhang0924/yuanji-sla-benchmark) 压测数据、P0/P1/P2 模型版本缺陷与防降配画像、`knl-pc` 资源监控曲线。
@@ -18,6 +18,12 @@
 无需传入 `--tier`，默认即严格验证《Kimi-K3.1-Pro 供应商自测基线标准》全部内容（三协议探活 + Doc 1 14 项核心兼容性 44 用例 + TTFT/TPOT 16k/64k/100k×10 + 70k Warm→30s→Probe 缓存 + 4 项 Checklist），**不跑** 92 项扩展复测、**不跑**阶梯并发压测、**不跑** `yuanji-sla-benchmark`：
 
 ```bash
+# 本机直接执行
+KIMI_API_KEY="sk-your-key" python3 kimi_check.py verify \
+  --base-url "https://api.vendor.example.com" \
+  --model "kimi-k3.1-pro"
+
+# 或通过 SSH 同步至远端压测机（如 knl-pc）执行并拉回报告
 KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
   --base-url "https://api.vendor.example.com" \
   --model "kimi-k3.1-pro"

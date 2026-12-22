@@ -1,16 +1,17 @@
 ---
 name: kimi-api-check
-description: 传入 Kimi K3.1 Pro 的 Base URL 与 API Key（及可选验证模式与模块开关），自动同步至远端压测机 knl-pc 执行验收与主机监控。默认采用 --tier baseline 仅验证客户第一个文档《供应商自测基线标准》（4 项准出 Checklist、14 项核心兼容 44 用例、TTFT/TPOT 16k/64k/100k×10、70k Warm→30s→Probe 缓存）；同时支持 --all 一键全量（含 Doc 2 完整 92 项缺陷复测 + 阶梯并发 SLA 压测）以及 compat-only / perf-only / retest92 / smoke 和可组合开关（--with-retest92/--with-stress/--with-ttft/--with-cache/--yuanji-run），安全脱敏拉回中文 Markdown / HTML / PDF 验收报告（严格遵循「对方要求在前、我方数据在后」）。
+description: 传入 Kimi K3.1 Pro 的 Base URL 与 API Key（及可选验证模式与模块开关），支持本机直接执行（verify）或同步至远端压测机 knl-pc 执行（remote-run）验收与主机监控。默认采用 --tier baseline 仅验证客户第一个文档《供应商自测基线标准》（4 项准出 Checklist、14 项核心兼容 44 用例、TTFT/TPOT 16k/64k/100k×10、70k Warm→30s→Probe 缓存）；同时支持 --all 一键全量（含 Doc 2 完整 92 项缺陷复测 + 阶梯并发 SLA 压测）以及 compat-only / perf-only / retest92 / smoke 和可组合开关（--with-retest92/--with-stress/--with-ttft/--with-cache/--yuanji-run），输出脱敏中文 Markdown / HTML / PDF 验收报告（严格遵循「对方要求在前、我方数据在后」）。
 ---
 
 # Kimi K3.1 Pro API 综合验收与缺陷复测 Skill (`kimi-api-check`)
 
 本 Skill 仓库根目录包含零外部依赖（纯 Python 3.12 标准库）的统一入口 `kimi_check.py`。
 
-## 核心铁律（执行前必读）
+## 核心原则（执行前必读）
 
-1. **所有真实 API 核验、压测与主机监控必须在远端 `knl-pc` 执行，严禁在本地控制机 (`m6`) 直接打压真实供应商接口。**
-   - 始终优先使用 `remote-run` 子命令：自动同步代码到 `knl-pc:~/work/kimi-api-check`，在 `knl-pc` 上执行验证、采样主机监控并调用 `/usr/bin/google-chrome` 渲染 `report.pdf`，最后将脱敏产物目录拉回本地 `runs/<run_id>/`。
+1. **支持本机直接执行与远端压测机执行两种方式**：
+   - **本机直接执行（`verify`）**：直接在当前主机运行验证、主机资源监控并生成 `report.md` / `report.html` / `report.pdf`（支持随时本机直连验证）。
+   - **远端执行（`remote-run`）**：按需同步代码到 `knl-pc:~/work/kimi-api-check`（或 `--host` 指定的其他 SSH 压测机），在远端执行验证、监控与 PDF 渲染，并将脱敏产物目录拉回本地 `runs/<run_id>/`。
 2. **默认只验证客户第一个文档（`--tier baseline`）**：
    - 未显式指定 `--tier` 或 `--all` 时，默认仅跑《供应商自测基线标准》（三协议探活 + Doc 1 14 项核心兼容性 44 用例 + TTFT/TPOT 16k/64k/100k×10 + 70k 缓存 + 4 项 Checklist）；
    - **不跑** 92 项扩展复测、**不跑**阶梯并发压测、**不跑** `yuanji-sla-benchmark`，且未开启扩展模块绝不导致文档一基线验收失败。
@@ -48,6 +49,12 @@ description: 传入 Kimi K3.1 Pro 的 Base URL 与 API Key（及可选验证模�
 ### 1) 默认模式：仅验证客户文档一基线标准（`baseline` 默认，无需 `--tier`）
 
 ```bash
+# 本机直接执行
+KIMI_API_KEY="<API_KEY>" python3 /home/ubuntu/work/zhangzhao/work/kimi-api-check/kimi_check.py verify \
+  --base-url "<BASE_URL>" \
+  --model "kimi-k3.1-pro"
+
+# 或在远端压测机 knl-pc 执行并拉回报告
 KIMI_API_KEY="<API_KEY>" python3 /home/ubuntu/work/zhangzhao/work/kimi-api-check/kimi_check.py remote-run \
   --base-url "<BASE_URL>" \
   --model "kimi-k3.1-pro"

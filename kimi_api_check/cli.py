@@ -883,13 +883,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_rem.add_argument("--no-sync", action="store_true", help="跳过同步步骤直接执行远端已有代码")
     p_rem.set_defaults(func=_cmd_remote_run)
 
-    # verify (local execution — run directly on knl-pc or invoked by remote-run)
-    p_ver = sub.add_parser("verify", help="在当前主机执行验证与监控（由 remote-run 在 knl-pc 上调用）")
+    # verify (local execution — run directly on the current host, or invoked by remote-run)
+    p_ver = sub.add_parser("verify", help="在当前主机直接执行验证、监控与报告生成（默认 baseline 仅验证文档一基线）")
     _add_common_verify_args(p_ver)
     p_ver.add_argument("--api-key-stdin", action="store_true", help="从 stdin 第一行读取 KIMI_API_KEY（避免出现在进程参数中）")
     p_ver.add_argument("--token-scale", type=float, default=1.0, help="Prompt 长度缩放比例（仅测试/调试用，默认 1.0）")
     p_ver.add_argument("--yuanji-dir", default=None, help="指定 yuanji-sla-benchmark 仓库目录")
-    p_ver.add_argument("--node-label", default="knl-pc", help="报告中展示的执行节点名")
+    p_ver.add_argument("--node-label", default="local", help="报告中展示的执行节点名（默认 local）")
     p_ver.add_argument("--out-dir", default=None, help="输出目录（默认 ./runs/<run_id>）")
     p_ver.set_defaults(func=_cmd_verify)
 
