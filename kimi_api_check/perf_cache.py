@@ -129,6 +129,7 @@ def run_ttft_tpot_benchmark(
         cached_hits = 0
         success_count = 0
         errors: List[str] = []
+        sample_records: List[Dict[str, Any]] = []
 
         for i in range(samples_per_bucket):
             salt = uuid.uuid4().hex
@@ -156,9 +157,26 @@ def run_ttft_tpot_benchmark(
                         "cached_tokens": res.cached_tokens,
                     }
                 )
-            if res.status == 200 and not res.has_fatal_error() and res.ttft_ms is not None:
+            ok = res.status == 200 and not res.has_fatal_error() and res.ttft_ms is not None
+            err_msg = None if ok else (res.transport_error or res.stream_error or res.http200_error_body or f"HTTP {res.status}")
+            sample_records.append(
+                {
+                    "index": i + 1,
+                    "ok": ok,
+                    "http_status": res.status,
+                    "ttft_ms": res.ttft_ms,
+                    "tpot_ms": res.tpot_ms,
+                    "e2e_ms": res.e2e_ms,
+                    "prompt_tokens": res.prompt_tokens,
+                    "output_tokens": res.output_tokens,
+                    "cached_tokens": res.cached_tokens,
+                    "request_ids": res.request_ids,
+                    "error": err_msg,
+                }
+            )
+            if ok:
                 success_count += 1
-                ttfts.append(res.ttft_ms)
+                ttfts.append(res.ttft_ms)  # type: ignore[arg-type]
                 e2es.append(res.e2e_ms)
                 if res.tpot_ms is not None:
                     tpots.append(res.tpot_ms)
@@ -170,7 +188,7 @@ def run_ttft_tpot_benchmark(
                 if res.cached_tokens and res.cached_tokens > 0:
                     cached_hits += 1
             else:
-                errors.append(res.transport_error or res.stream_error or f"HTTP {res.status}")
+                errors.append(err_msg or f"HTTP {res.status}")
 
         avg_ttft = avg_or_none(ttfts)
         p50_ttft = percentile(ttfts, 50)
@@ -217,6 +235,7 @@ def run_ttft_tpot_benchmark(
                 "pass_p90": pass_p90,
                 "passed": bucket_pass,
                 "errors": errors[:5],
+                "samples": sample_records,
             }
         )
 
@@ -281,7 +300,7 @@ def run_cache_ttl_verification(
         ],
         "stream": True,
         "stream_options": {"include_usage": True},
-        "max_completion_tokens": 64,
+        "max_completion_tokens": 256,
     }
     if on_event:
         on_event({"phase": "cache", "step": "warm_start", "target_tokens": int(CACHE_BASELINE["warm_target_tokens"] * token_scale)})
@@ -292,6 +311,9 @@ def run_cache_ttl_verification(
             "executed": True,
             "passed": False,
             "warm_http": r_warm.status,
+            "warm_e2e_ms": r_warm.e2e_ms,
+            "warm_ttft_ms": r_warm.ttft_ms,
+            "warm_request_ids": r_warm.request_ids,
             "probe_http": None,
             "wait_seconds": wait_seconds,
             "hit_rate_pct": None,
@@ -314,7 +336,7 @@ def run_cache_ttl_verification(
         ],
         "stream": True,
         "stream_options": {"include_usage": True},
-        "max_completion_tokens": 64,
+        "max_completion_tokens": 256,
     }
     r_probe = client.request("chat", chat_path, probe_payload, stream=True, timeout_s=240.0)
     if r_probe.status != 200 or r_probe.has_fatal_error():
@@ -322,7 +344,14 @@ def run_cache_ttl_verification(
             "executed": True,
             "passed": False,
             "warm_http": r_warm.status,
+            "warm_e2e_ms": r_warm.e2e_ms,
+            "warm_ttft_ms": r_warm.ttft_ms,
+            "warm_prompt_tokens": r_warm.prompt_tokens,
+            "warm_cache_write_tokens": r_warm.cache_write_tokens,
+            "warm_request_ids": r_warm.request_ids,
             "probe_http": r_probe.status,
+            "probe_e2e_ms": r_probe.e2e_ms,
+            "probe_request_ids": r_probe.request_ids,
             "wait_seconds": wait_seconds,
             "hit_rate_pct": None,
             "ttl_ok": False,
@@ -341,9 +370,13 @@ def run_cache_ttl_verification(
             "warm_prompt_tokens": r_warm.prompt_tokens,
             "warm_cache_write_tokens": cw,
             "warm_ttft_ms": r_warm.ttft_ms,
+            "warm_e2e_ms": r_warm.e2e_ms,
+            "warm_request_ids": r_warm.request_ids,
             "probe_prompt_tokens": pt,
             "probe_cached_tokens": ct,
             "probe_ttft_ms": r_probe.ttft_ms,
+            "probe_e2e_ms": r_probe.e2e_ms,
+            "probe_request_ids": r_probe.request_ids,
             "wait_seconds": wait_seconds,
             "hit_rate_pct": None,
             "ttl_ok": False,
@@ -378,9 +411,13 @@ def run_cache_ttl_verification(
         "warm_prompt_tokens": r_warm.prompt_tokens,
         "warm_cache_write_tokens": cw,
         "warm_ttft_ms": r_warm.ttft_ms,
+        "warm_e2e_ms": r_warm.e2e_ms,
+        "warm_request_ids": r_warm.request_ids,
         "probe_prompt_tokens": pt,
         "probe_cached_tokens": ct,
         "probe_ttft_ms": r_probe.ttft_ms,
+        "probe_e2e_ms": r_probe.e2e_ms,
+        "probe_request_ids": r_probe.request_ids,
         "ttft_speedup_x": ttft_speedup,
         "wait_seconds": wait_seconds,
         "ttl_certified_30s": wait_seconds >= 30.0 and ttl_ok,

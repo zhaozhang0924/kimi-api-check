@@ -1,9 +1,10 @@
-"""Seamless integration bridge with yuanji-sla-benchmark (THVV)."""
+"""Integration bridge with yuanji-sla-benchmark (`yuanji-bench`) for `arxivmath` evaluation."""
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -13,7 +14,7 @@ from .redaction import Redactor
 
 
 def detect_yuanji_repo(explicit_dir: Optional[str] = None) -> Dict[str, Any]:
-    """Detect yuanji-sla-benchmark repo and venv readiness on the current host."""
+    """Detect yuanji-sla-benchmark repo and `yuanji-bench` CLI readiness on the current host."""
     candidates: List[Path] = []
     if explicit_dir:
         candidates.append(Path(explicit_dir).expanduser())
@@ -24,116 +25,146 @@ def detect_yuanji_repo(explicit_dir: Optional[str] = None) -> Dict[str, Any]:
             Path.cwd().parent / "yuanji-sla-benchmark",
         ]
     )
+    shim = shutil.which("yuanji-bench") or (
+        str(Path.home() / ".local" / "bin" / "yuanji-bench")
+        if (Path.home() / ".local" / "bin" / "yuanji-bench").is_file()
+        else None
+    )
     for p in candidates:
         cli = p / "thvv" / "cli.py"
         if cli.exists():
-            venv_py = p / ".venv" / "bin" / "python"
             return {
                 "found": True,
                 "repo_dir": str(p),
                 "cli_path": str(cli),
-                "venv_ready": venv_py.exists(),
+                "shim_path": shim,
+                "venv_ready": (p / ".venv" / "bin" / "python").exists(),
                 "eval_venv_ready": (p / ".venv-eval" / "bin" / "python").exists(),
             }
-    return {"found": False, "repo_dir": None, "cli_path": None, "venv_ready": False, "eval_venv_ready": False}
-
-
-def parse_yuanji_summary(summary_path_or_dir: str) -> Dict[str, Any]:
-    """Parse an existing yuanji-sla-benchmark perf_summary.json (or result directory)."""
-    p = Path(summary_path_or_dir).expanduser()
-    if p.is_dir():
-        cand = p / "perf_summary.json"
-        if cand.exists():
-            p = cand
-        else:
-            found = sorted(p.glob("**/perf_summary.json"), key=lambda x: x.stat().st_mtime, reverse=True)
-            if not found:
-                return {"available": False, "error": f"目录中未找到 perf_summary.json: {summary_path_or_dir}"}
-            p = found[0]
-    if not p.exists():
-        return {"available": False, "error": f"未找到文件: {summary_path_or_dir}"}
-
-    data = json.loads(p.read_text(encoding="utf-8"))
-    overall = data.get("overall") or {}
-    rows_raw = data.get("results") or []
-    rows: List[Dict[str, Any]] = []
-    for r in rows_raw:
-        if not isinstance(r, dict):
-            continue
-        rows.append(
-            {
-                "bucket": r.get("bucket"),
-                "parallel": r.get("parallel"),
-                "success_rate_pct": round(float(r.get("success_rate", 0.0)) * 100.0, 2),
-                "ttft_avg_ms": round(float(r["ttft_avg_s"]) * 1000.0, 2) if r.get("ttft_avg_s") is not None else None,
-                "ttft_p50_ms": round(float(r["ttft_p50_s"]) * 1000.0, 2) if r.get("ttft_p50_s") is not None else None,
-                "ttft_p90_ms": round(float(r["ttft_p90_s"]) * 1000.0, 2) if r.get("ttft_p90_s") is not None else None,
-                "itl_p50_ms": round(float(r["itl_p50_s"]) * 1000.0, 2) if r.get("itl_p50_s") is not None else None,
-                "rate_avg_tps": r.get("rate_avg_tps"),
-                "output_tps": r.get("output_tps"),
-                "output_tpm": r.get("output_tpm"),
-                "cache_hit_pct": round(float(r["cache_hit_ratio"]) * 100.0, 2) if r.get("cache_hit_ratio") is not None else None,
-                "sla_pass": r.get("sla_pass"),
-                "sla_violations": r.get("sla_violations") or [],
-            }
-        )
-
-    scenario_check = None
-    sc_path = p.parent / "scenario_check.json"
-    if sc_path.exists():
-        try:
-            scenario_check = json.loads(sc_path.read_text(encoding="utf-8"))
-        except Exception:
-            scenario_check = None
-
     return {
-        "available": True,
-        "source_path": p.name,
-        "model": data.get("model"),
-        "admission_model": data.get("admission_model"),
-        "admission_ratio": data.get("admission_ratio"),
-        "overall": {
-            "total_groups": overall.get("total_groups"),
-            "total_requests": overall.get("total_requests"),
-            "success_requests": overall.get("success_requests"),
-            "failed_requests": overall.get("failed_requests"),
-            "success_rate_pct": round(float(overall.get("success_rate", 0.0)) * 100.0, 2) if overall.get("success_rate") is not None else None,
-            "sla_pass": overall.get("sla_pass"),
-            "sla_failed_groups": overall.get("sla_failed_groups"),
-            "failure_reasons": overall.get("failure_reasons") or {},
-        },
-        "results": rows,
-        "scenario_check": scenario_check,
-        "revenue": data.get("revenue"),
+        "found": False,
+        "repo_dir": None,
+        "cli_path": None,
+        "shim_path": shim,
+        "venv_ready": False,
+        "eval_venv_ready": False,
     }
 
 
-def run_yuanji_benchmark(
+def _normalize_pct_score(raw: float) -> float:
+    """Normalize evalscope 0..1 accuracy (e.g. 0.6480) or 0..100 percentage (e.g. 64.7959) to 0..100."""
+    if 0.0 <= raw <= 1.0:
+        return round(raw * 100.0, 4)
+    return round(raw, 4)
+
+
+def parse_arxivmath_eval(path_or_dir: str) -> Dict[str, Any]:
+    """Parse `yuanji-bench eval bench arxivmath` outputs (eval_summary.json / all_eval_summary.json / reports)."""
+    p = Path(path_or_dir).expanduser()
+    if not p.exists():
+        return {"available": False, "error": f"未找到路径: {path_or_dir}"}
+
+    summary_file: Optional[Path] = None
+    if p.is_file():
+        summary_file = p
+    else:
+        for pat in (
+            "eval_summary.json",
+            "arxivmath/eval_summary.json",
+            "**/arxivmath/eval_summary.json",
+            "**/eval_summary.json",
+            "all_eval_summary.json",
+        ):
+            found = sorted(p.glob(pat), key=lambda x: x.stat().st_mtime, reverse=True)
+            if found:
+                summary_file = found[0]
+                break
+
+    if summary_file is None:
+        # Fallback: direct evalscope report JSON under reports/**/arxivmath.json
+        found_rep = sorted(p.glob("**/reports/**/arxivmath.json"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if found_rep:
+            summary_file = found_rep[0]
+
+    if summary_file is None:
+        return {"available": False, "error": f"目录中未找到 eval_summary.json / arxivmath.json: {path_or_dir}"}
+
+    data = json.loads(summary_file.read_text(encoding="utf-8"))
+    # Unwrap all_eval_summary.json if needed
+    if isinstance(data, dict) and isinstance(data.get("results"), list):
+        rec = next(
+            (r for r in data["results"] if isinstance(r, dict) and "arxiv" in str(r.get("dataset", "")).lower()),
+            data["results"][0] if data["results"] else {},
+        )
+        data = rec if isinstance(rec, dict) else data
+
+    raw_score: Optional[float] = None
+    for k in ("score", "arxivmath", "accuracy", "avg_score"):
+        v = data.get(k)
+        if isinstance(v, (int, float)):
+            raw_score = float(v)
+            break
+    if raw_score is None and isinstance(data.get("metrics"), dict):
+        v = data["metrics"].get("score")
+        if isinstance(v, (int, float)):
+            raw_score = float(v)
+
+    if raw_score is None:
+        return {
+            "available": False,
+            "source_file": summary_file.name,
+            "error": f"在 {summary_file.name} 中未找到有效 score 字段",
+        }
+
+    score_pct = _normalize_pct_score(raw_score)
+    report_v2 = data.get("report_v2")
+    return {
+        "available": True,
+        "executed": True,
+        "source_file": summary_file.name,
+        "dataset": data.get("dataset") or "arxivmath",
+        "success": bool(data.get("success", True)),
+        "raw_score": raw_score,
+        "score": score_pct,
+        "num_samples": data.get("num_samples") or data.get("num"),
+        "skipped_count": int(data.get("skipped_count") or 0),
+        "elapsed_seconds": data.get("elapsed_seconds"),
+        "retries_used": data.get("retries_used", 0),
+        "rate_limited": bool(data.get("rate_limited", False)),
+        "cache_stats": data.get("cache_stats"),
+        "throughput_stats": data.get("throughput_stats"),
+        "report_v2_name": Path(report_v2).name if report_v2 else None,
+        "timestamp": data.get("timestamp"),
+    }
+
+
+def run_yuanji_arxivmath(
     *,
     base_url: str,
     chat_path: str,
     api_key: str,
     model: str,
     yuanji_dir: Optional[str] = None,
-    buckets: str = "1k 16k 64k",
-    concurrency: str = "1 4 8",
-    admission_model: str = "kimi-k3.1-pro",
+    provider: str = "vendor",
+    limit: Optional[int] = None,
+    repeats: int = 1,
+    eval_batch_size: int = 15,
     redactor: Optional[Redactor] = None,
+    timeout_s: int = 7200,
 ) -> Dict[str, Any]:
-    """Invoke yuanji-sla-benchmark passing API_KEY strictly via env (not argv)."""
+    """Invoke `yuanji-bench eval bench arxivmath` passing API_KEY strictly via environment variable."""
     info = detect_yuanji_repo(yuanji_dir)
     if not info["found"]:
-        return {"available": False, "executed": False, "reason": "未在本机检测到 yuanji-sla-benchmark 仓库"}
-    if not info["venv_ready"]:
+        return {"available": False, "executed": False, "error": "未在本机检测到 yuanji-sla-benchmark 仓库"}
+    if not info["eval_venv_ready"]:
         return {
             "available": False,
             "executed": False,
-            "repo_found": True,
-            "reason": "检测到 yuanji-sla-benchmark 但尚未初始化 .venv（请先执行 bash ~/work/yuanji-sla-benchmark/thvv/quickstart.sh setup 后启用）",
+            "error": "检测到 yuanji-sla-benchmark 但 .venv-eval 尚未初始化（请先执行 bash thvv/quickstart.sh setup --with-eval）",
         }
 
     full_url = join_url(base_url, chat_path)
-    results_dir = Path(info["repo_dir"]) / "thvv" / "perf" / "results"
+    results_dir = Path(info["repo_dir"]) / "thvv" / "eval" / "results"
     before = {p.name for p in results_dir.glob("*")} if results_dir.exists() else set()
 
     env = dict(os.environ)
@@ -142,40 +173,48 @@ def run_yuanji_benchmark(
             "API_URL": full_url,
             "API_KEY": api_key,
             "MODEL_NAME": model,
+            "PROVIDER": provider,
             "PROTOCOL": "openai",
-            "BUCKETS": buckets,
-            "CONCURRENCY_LADDER": concurrency,
-            "ADMISSION_MODEL": admission_model,
-            "BUCKET_COOLDOWN": "15",
         }
     )
 
-    cmd = ["python3", info["cli_path"], "perf", "bench-all"]
+    if info.get("shim_path"):
+        cmd = [info["shim_path"], "eval", "bench", "arxivmath"]
+    else:
+        cmd = ["python3", info["cli_path"], "eval", "bench", "arxivmath"]
+
+    cmd.extend(["--repeats", str(repeats), "--eval_batch_size", str(eval_batch_size)])
+    if limit is not None and limit > 0:
+        cmd.extend(["--limit", str(limit)])
+
     try:
-        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=3600)
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=timeout_s)
     except Exception as exc:
         msg = redactor.redact_text(str(exc)) if redactor else str(exc)
-        return {"available": False, "executed": True, "reason": f"调用 yuanji-sla-benchmark 异常: {msg}"}
+        return {"available": False, "executed": True, "error": f"调用 yuanji-bench eval bench arxivmath 异常: {msg}"}
 
-    after = sorted(
-        [p for p in results_dir.glob("*") if p.name not in before and p.is_dir()],
-        key=lambda x: x.stat().st_mtime,
-        reverse=True,
-    ) if results_dir.exists() else []
-
+    after = (
+        sorted(
+            [p for p in results_dir.glob("*") if p.name not in before and p.is_dir()],
+            key=lambda x: x.stat().st_mtime,
+            reverse=True,
+        )
+        if results_dir.exists()
+        else []
+    )
     for cand in after:
-        if (cand / "perf_summary.json").exists():
-            parsed = parse_yuanji_summary(str(cand / "perf_summary.json"))
-            parsed["executed"] = True
+        parsed = parse_arxivmath_eval(str(cand))
+        if parsed.get("available"):
             parsed["exit_code"] = proc.returncode
+            parsed["eval_run_dir_name"] = cand.name
             return parsed
 
-    tail = (proc.stderr or proc.stdout or "")[-400:]
+    tail = (proc.stderr or proc.stdout or "")[-600:]
     if redactor:
         tail = redactor.redact_text(tail)
     return {
         "available": False,
         "executed": True,
         "exit_code": proc.returncode,
-        "reason": f"yuanji-sla-benchmark 执行完成(exit={proc.returncode})但未找到新生成的 perf_summary.json: {tail}",
+        "error": f"yuanji-bench eval 执行完成(exit={proc.returncode})但未找到有效 eval_summary.json: {tail}",
     }

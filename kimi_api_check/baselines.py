@@ -264,36 +264,31 @@ KNOWN_DIFFERENCES: List[Dict[str, str]] = [
     },
 ]
 
-# Validation mode presets metadata (Doc 1 baseline is the default!)
+# Validation mode presets metadata — strictly aligned to 《Kimi-K3.1-Pro 供应商自测基线标准》
 VALIDATION_MODES: Dict[str, Dict[str, str]] = {
     "baseline": {
-        "label": "默认 · 仅客户文档一基线标准",
-        "summary": "三协议探活 + Doc 1 14项核心兼容(44用例) + TTFT/TPOT(16k/64k/100k×10) + 70k缓存 + 4项Checklist",
-        "est_tokens": "~1.91M - 2.16M",
+        "label": "标准自测 · 对标《Kimi-K3.1-Pro 供应商自测基线标准》全部六章",
+        "summary": "arxivmath 效果基线 + 三协议探活 + 14项功能兼容性(53用例) + TTFT/TPOT(16k/64k/100k×10) + 70k缓存 + 4项Checklist",
+        "est_tokens": "~1.92M - 2.18M",
     },
-    "all": {
-        "label": "全量 · 文档一基线 + 92项复测 + 并发压测",
-        "summary": "Doc 1基线 + Doc 2完整92项 + 三协议扩展(共115用例) + TTFT/TPOT + 70k缓存 + 阶梯并发SLA压测(c=1,4,8)",
-        "est_tokens": "~2.00M - 2.29M",
+    "full-ttft": {
+        "label": "全 5 档 TTFT 自测 · 覆盖 2k-20k / 20k-50k / 50k-80k / 80k-130k / 130k+",
+        "summary": "同 baseline，但 TTFT 跑全 5 档（而非 quick 3 档）",
+        "est_tokens": "~3.70M - 4.10M",
     },
     "compat-only": {
-        "label": "仅文档一核心兼容性 · 极省 Token",
-        "summary": "三协议探活 + Doc 1 14项核心兼容(44用例)，跳过长文本TTFT与70k缓存",
-        "est_tokens": "~15k - 25k",
+        "label": "仅二、功能兼容性 14 项（极省 Token）",
+        "summary": "三协议探活 + 14项功能兼容性(53用例)，跳过长文本 TTFT 与 70k 缓存",
+        "est_tokens": "~20k - 35k",
     },
     "perf-only": {
-        "label": "仅文档一性能与缓存",
+        "label": "仅三～五、TTFT / TPOT 与 70k 缓存基线",
         "summary": "三协议连通探活 + TTFT/TPOT(16k/64k/100k×10) + 70k Warm→30s→Probe 缓存验证",
         "est_tokens": "~1.90M - 2.13M",
     },
-    "retest92": {
-        "label": "仅报告二 92 项缺陷复测",
-        "summary": "三协议连通探活 + Doc 2 完整92项Chat缺陷与边界复测，跳过TTFT/缓存/并发压测",
-        "est_tokens": "~45k - 65k",
-    },
     "smoke": {
         "label": "快速冒烟",
-        "summary": "三协议探活 + Doc 1核心子集(18用例) + 快速TTFT(16k/64k/100k×2)，跳过缓存与压测",
+        "summary": "三协议探活 + 核心兼容子集(18用例) + 快速 TTFT(16k/64k/100k×2)，跳过缓存",
         "est_tokens": "~359k - 408k",
     },
 }

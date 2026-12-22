@@ -26,30 +26,39 @@ class CaseSpec:
     # status in: passed | failed | observed | skipped | blocked
 
 
-# Curated 21 Chat cases from Doc 2 that (together with the 23 Doc 1 extended/multi-protocol cases = 44 total)
-# cover ALL 14 Doc 1 Section 2 compatibility requirements without dragging in all 92 granular Doc 2 cases.
+# Curated 30 Chat cases that (together with the 23 extended/multi-protocol cases = 53 total)
+# cover EVERY sub-requirement of 《Kimi-K3.1-Pro 供应商自测基线标准》 Section 2 (#1 ~ #14).
 DOC1_CORE_DOC2_IDS = frozenset({
-    "D2-04",  # sampling_budget: frequency_penalty=0.1 reject
-    "D2-09",  # sampling_budget: max_completion_tokens=1048576
-    "D2-13",  # boundaries: empty messages reject
-    "D2-15",  # structured_output: Chat json_object
-    "D2-17",  # streaming: Chat SSE stream completeness
-    "D2-18",  # reasoning: default always-on thinking (reasoning_content + text)
-    "D2-21",  # tools: tool_choice=none
-    "D2-24",  # usage_cache: Chat stream usage (include_usage=true)
-    "D2-25",  # sampling_budget: n=2 reject
-    "D2-27",  # tools: named function tool_choice reject (400)
-    "D2-33",  # sampling_budget: presence_penalty=0.1 reject
-    "D2-36",  # reasoning: reasoning_effort=high
-    "D2-46",  # sampling_budget: temperature=1.01 reject
-    "D2-55",  # boundaries: top_logprobs without logprobs reject
-    "D2-57",  # sampling_budget: top_p=0.96 reject
-    "D2-59",  # multimodal: base64 PNG visual semantics
-    "D2-61",  # multimodal: base64 MP4 video visual semantics
-    "D2-69",  # sampling_budget: temperature=1.0 official fixed value accept
-    "D2-74",  # sampling_budget: runtime stop truncation
-    "D2-77",  # protocols: explicit stream=false
-    "D2-85",  # multimodal: public URL reject
+    "D2-04",  # #4 sampling_budget: frequency_penalty=0.1 reject
+    "D2-07",  # #6 structured_output: json_schema missing schema reject
+    "D2-08",  # #6 structured_output: json_schema.schema non-object reject
+    "D2-09",  # #4 sampling_budget: max_completion_tokens=1048576
+    "D2-10",  # #4 sampling_budget: max_completion_tokens=1 min budget
+    "D2-11",  # #4 sampling_budget: max_completion_tokens=1048577 over-limit boundary
+    "D2-12",  # #9 boundaries: empty message content reject
+    "D2-13",  # #9 boundaries: empty messages reject
+    "D2-15",  # #6 structured_output: Chat json_object
+    "D2-17",  # #5 streaming: Chat SSE stream completeness
+    "D2-18",  # #3 reasoning: default always-on thinking (reasoning_content + text)
+    "D2-19",  # #7 tools: tool_choice=auto
+    "D2-21",  # #7 tools: tool_choice=none
+    "D2-22",  # #7 tools: tool_choice=required
+    "D2-24",  # #2 usage_cache: Chat stream usage (include_usage=true)
+    "D2-25",  # #4 sampling_budget: n=2 reject
+    "D2-27",  # #7 tools: named function tool_choice reject (400)
+    "D2-33",  # #4 sampling_budget: presence_penalty=0.1 reject
+    "D2-36",  # #3 reasoning: reasoning_effort=high
+    "D2-38",  # #3 reasoning: reasoning_effort=low
+    "D2-39",  # #3 reasoning: reasoning_effort=max
+    "D2-46",  # #4 sampling_budget: temperature=1.01 reject
+    "D2-55",  # #9 boundaries: top_logprobs without logprobs reject
+    "D2-57",  # #4 sampling_budget: top_p=0.96 reject
+    "D2-59",  # #12 multimodal: base64 PNG visual semantics
+    "D2-61",  # #12 multimodal: base64 MP4 video visual semantics
+    "D2-69",  # #4 sampling_budget: temperature=1.0 official fixed value accept
+    "D2-74",  # #4 sampling_budget: runtime stop truncation
+    "D2-77",  # #1 protocols: explicit stream=false
+    "D2-85",  # #12 multimodal: public URL reject
 })
 
 # 18-case Doc 1 smoke subset (strict subset of Doc 1 core cases)
