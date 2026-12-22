@@ -302,7 +302,7 @@ def _svg_host_monitor(monitor: Dict[str, Any]) -> str:
         return x, y
 
     lines = [
-        f'<svg viewBox="0 0 {w} {h}" width="100%" height="{h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="knl-pc 资源监控曲线">',
+        f'<svg viewBox="0 0 {w} {h}" width="100%" height="{h}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="主机资源监控曲线">',
         f'<rect x="0" y="0" width="{w}" height="{h}" rx="8" fill="#ffffff"/>',
     ]
     for pct in (0, 25, 50, 75, 100):
@@ -357,7 +357,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     md.append(f"- **验证模式 / 档位**：`{meta.get('tier')}`（{mode_label}）" + (f" · 预估 Token：`{est_tok}`" if est_tok else ""))
     md.append(f"- **测试对象（脱敏 Base URL）**：`{meta.get('base_url_masked')}`")
     md.append(f"- **请求模型 / 实际回显版本**：`{meta.get('model')}` / `{profile.get('observed_model_echoes')}`")
-    md.append(f"- **采集时间 / 执行节点**：`{meta.get('started_at')}` ~ `{meta.get('finished_at')}` · `{meta.get('node_label', 'knl-pc')}`（压测机瓶颈判定：`{'存在瓶颈' if monitor.get('client_bottleneck_detected') else '无瓶颈'}`）")
+    md.append(f"- **采集时间 / 执行节点**：`{meta.get('started_at')}` ~ `{meta.get('finished_at')}` · `{meta.get('node_label', 'local')}`（压测机瓶颈判定：`{'存在瓶颈' if monitor.get('client_bottleneck_detected') else '无瓶颈'}`）")
     md.append(f"- **三协议探活状态**：Chat=`{(protocols.get('chat') or {}).get('status')}` (`{(protocols.get('chat') or {}).get('path')}`), Responses=`{(protocols.get('responses') or {}).get('status')}` (`{(protocols.get('responses') or {}).get('path')}`), Messages=`{(protocols.get('messages') or {}).get('status')}` (`{(protocols.get('messages') or {}).get('path')}`)")
     if retest92_executed:
         md.append(f"- **全量用例汇总**：已执行 `{cnt_all.get('executed', 0)}` / 定义 `{cnt_all.get('defined', 0)}`（通过 `{cnt_all.get('passed', 0)}` · 失败 `{cnt_all.get('failed', 0)}` · 观察 `{cnt_all.get('observed', 0)}` · 跳过 `{cnt_all.get('skipped', 0)}` · 阻塞 `{cnt_all.get('blocked', 0)}`）；其中 Doc 2 92 项复测通过 `{cnt_doc2.get('passed', 0)}/{cnt_doc2.get('executed', 0)}`。")
@@ -523,13 +523,13 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         md.append("> 未发现 P0/P1/P2 级缺陷。")
     md.append("")
 
-    md.append("### 2.4 可观测性、脱敏复现证据与 `knl-pc` 监控证明")
+    md.append("### 2.4 可观测性、脱敏复现证据与执行主机监控证明")
     md.append("")
     md.append(f"- **追踪请求 ID 位置统计**：`{ev.get('request_id_locations') or '未采集到'}`")
     mstats = monitor.get("stats") or {}
     if mstats:
         md.append(
-            f"- **`{monitor.get('node', 'knl-pc')}` 主机监控（{monitor.get('cpu_cores')} cores, 采样 {monitor.get('sample_count')} 点, 耗时 {monitor.get('duration_s')}s）**："
+            f"- **`{monitor.get('node', 'local')}` 主机监控（{monitor.get('cpu_cores')} cores, 采样 {monitor.get('sample_count')} 点, 耗时 {monitor.get('duration_s')}s）**："
             f"CPU 均值/峰值 `{mstats['cpu_pct']['avg']}% / {mstats['cpu_pct']['max']}%`；"
             f"内存均值/峰值 `{mstats['mem_pct']['avg']}% / {mstats['mem_pct']['max']}%`；"
             f"Load1m 峰值 `{mstats['load_1m']['max']}`；"
@@ -709,7 +709,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
     if mstats:
         mon_table = f"""
         <table class="data-table">
-          <thead><tr><th>监控指标（节点：{_esc(monitor.get('node', 'knl-pc'))} · {monitor.get('cpu_cores', '?')} Cores）</th><th>最小值</th><th>均值</th><th>峰值</th><th>瓶颈判定</th></tr></thead>
+          <thead><tr><th>监控指标（节点：{_esc(monitor.get('node', 'local'))} · {monitor.get('cpu_cores', '?')} Cores）</th><th>最小值</th><th>均值</th><th>峰值</th><th>瓶颈判定</th></tr></thead>
           <tbody>
             <tr><td class="fw600">CPU 使用率</td><td class="num">{mstats['cpu_pct']['min']}%</td><td class="num">{mstats['cpu_pct']['avg']}%</td><td class="num">{mstats['cpu_pct']['max']}%</td><td>{_badge_html('PASS' if mstats['cpu_pct']['avg'] <= 85 else 'FAIL', '正常' if mstats['cpu_pct']['avg'] <= 85 else '偏高')}</td></tr>
             <tr><td class="fw600">内存使用率 (总 {mstats.get('mem_total_mb', 0):.0f} MB)</td><td class="num">{mstats['mem_pct']['min']}%</td><td class="num">{mstats['mem_pct']['avg']}%</td><td class="num">{mstats['mem_pct']['max']}%</td><td>{_badge_html('PASS' if mstats['mem_pct']['max'] <= 95 else 'FAIL', '正常' if mstats['mem_pct']['max'] <= 95 else '偏高')}</td></tr>
@@ -824,7 +824,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
   <div class="header-row">
     <div>
       <h1>Kimi K3.1 Pro API 综合验收与缺陷复测报告</h1>
-      <div class="subtitle">生成时间：{_esc(meta.get('finished_at'))} · 执行节点：{_esc(meta.get('node_label', 'knl-pc'))} · 报告顺序：对方自测基线标准（置顶） → 我方扩展压测与 92+ 缺陷复测（置后）</div>
+      <div class="subtitle">生成时间：{_esc(meta.get('finished_at'))} · 执行节点：{_esc(meta.get('node_label', 'local'))} · 报告顺序：对方自测基线标准（置顶） → 我方扩展压测与 92+ 缺陷复测（置后）</div>
     </div>
     <div>{_badge_html(ev.get('overall_verdict', ''), ev.get('overall_label', ''))}</div>
   </div>
@@ -940,7 +940,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
   <!-- ===================================================================== -->
   <div class="part-banner part2">
     <h2>第二部分：我方深度能力、92+ 项缺陷复测与 SLA 压测数据（我方扩展数据）</h2>
-    <p>{'覆盖整体性能 KPI、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点、yuanji-sla-benchmark 融合压测、92+ 项全维度缺陷复测明细、模型边界与版本缺陷画像及 knl-pc 零瓶颈监控证明。' if retest92_executed else '展示本次已执行的文档一核心兼容性用例明细、模型能力边界与版本缺陷画像及 knl-pc 零瓶颈监控证明；可选扩展模块（92 项复测 / 阶梯并发压测 / yuanji-sla-benchmark）按开关按需启用。'}</p>
+    <p>{'覆盖整体性能 KPI、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点、yuanji-sla-benchmark 融合压测、92+ 项全维度缺陷复测明细、模型边界与版本缺陷画像及执行主机零瓶颈监控证明。' if retest92_executed else '展示本次已执行的文档一核心兼容性用例明细、模型能力边界与版本缺陷画像及执行主机零瓶颈监控证明；可选扩展模块（92 项复测 / 阶梯并发压测 / yuanji-sla-benchmark）按开关按需启用。'}</p>
   </div>
 
   {f'''
@@ -1048,7 +1048,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
   </div>
 
   <div class="card-breakable">
-    <h3>2.4 可观测性、脱敏复现证据与 knl-pc 监控证明</h3>
+    <h3>2.4 可观测性、脱敏复现证据与执行主机监控证明</h3>
     <div class="subtitle" style="margin-bottom:10px;">追踪请求 ID 出现位置统计：<span class="mono">{_esc(ev.get('request_id_locations') or '未检测到')}</span> · 所有日志、JSON 与报告均已剥离 API Key、鉴权头及宿主机个人路径。</div>
     {_svg_host_monitor(monitor)}
     <div style="margin-top:10px;">{mon_table}</div>

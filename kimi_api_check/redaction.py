@@ -47,12 +47,12 @@ class Redactor:
                 self._hosts.add(h.strip())
         try:
             hn = socket.gethostname()
-            if hn and hn not in ("localhost", "knl", "knl-pc"):
+            if hn and hn not in ("localhost",):
                 self._hosts.add(hn)
         except Exception:
             pass
         user = os.environ.get("USER") or os.environ.get("USERNAME") or ""
-        self._user = user if user and user not in ("root", "ubuntu", "knl") else ""
+        self._user = user if user and user not in ("root", "ubuntu") else ""
 
     def add_secret(self, secret: str) -> None:
         if secret and len(secret.strip()) >= 4:

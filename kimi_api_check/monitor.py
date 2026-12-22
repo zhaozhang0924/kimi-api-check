@@ -1,4 +1,4 @@
-"""Linux /proc host resource monitor (runs on knl-pc during verification/stress tests)."""
+"""Linux /proc host resource monitor (runs during verification/stress tests)."""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ def _read_open_fds() -> int:
 class HostMonitor:
     """Background thread sampling host CPU, Memory, Load, Net RX/TX, and FDs."""
 
-    def __init__(self, interval_s: float = 1.0, node_label: str = "knl-pc") -> None:
+    def __init__(self, interval_s: float = 1.0, node_label: str = "local") -> None:
         self.interval_s = max(0.2, interval_s)
         self.node_label = node_label
         self._stop = threading.Event()

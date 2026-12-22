@@ -11,7 +11,6 @@ from kimi_api_check.baselines import CHECKLIST_ITEMS, COMPATIBILITY_GROUPS, DOC2
 from kimi_api_check.cases_doc2 import DOC1_CORE_DOC2_IDS, SMOKE_CASE_IDS, build_doc2_cases
 from kimi_api_check.cases_protocols import build_doc1_extended_cases
 from kimi_api_check.cli import (
-    _build_remote_verify_args,
     build_parser,
     execute_verify,
     main as cli_main,
@@ -65,14 +64,13 @@ class TestSuiteDefinitions(unittest.TestCase):
 class TestValidationModesAndSwitches(unittest.TestCase):
     def test_cli_default_tier_is_baseline(self) -> None:
         parser = build_parser()
-        for subcmd in ("remote-run", "verify"):
-            args = parser.parse_args([subcmd, "--base-url", "https://api.example.com"])
-            self.assertEqual(args.tier, "baseline")
-            self.assertFalse(args.run_all)
-            self.assertIsNone(args.with_retest92)
-            self.assertIsNone(args.with_stress)
-            self.assertIsNone(args.with_ttft)
-            self.assertIsNone(args.with_cache)
+        args = parser.parse_args(["verify", "--base-url", "https://api.example.com"])
+        self.assertEqual(args.tier, "baseline")
+        self.assertFalse(args.run_all)
+        self.assertIsNone(args.with_retest92)
+        self.assertIsNone(args.with_stress)
+        self.assertIsNone(args.with_ttft)
+        self.assertIsNone(args.with_cache)
 
     def test_preset_execution_plans(self) -> None:
         p_base = resolve_execution_plan()
@@ -120,7 +118,7 @@ class TestValidationModesAndSwitches(unittest.TestCase):
         self.assertEqual(p_smoke["ttft_samples"], 2)
         self.assertFalse(p_smoke["modules"]["cache_70k"])
 
-    def test_composable_switch_overrides_and_remote_passthrough(self) -> None:
+    def test_composable_switch_overrides(self) -> None:
         # baseline + --with-stress
         p1 = resolve_execution_plan(tier="baseline", with_stress=True)
         self.assertFalse(p1["modules"]["retest92"])
@@ -138,18 +136,13 @@ class TestValidationModesAndSwitches(unittest.TestCase):
         self.assertTrue(p3["modules"]["cache_70k"])
         self.assertFalse(p3["modules"]["ttft_tpot"])
 
-        # Verify remote-run -> verify passthrough preserves all new flags
+        # Verify CLI parses all composable flags cleanly
         parser = build_parser()
-        rem_args = parser.parse_args([
-            "remote-run", "--base-url", "https://api.example.com",
+        ver_args = parser.parse_args([
+            "verify", "--base-url", "https://api.example.com",
             "--all", "--no-stress", "--with-retest92", "--no-cache", "--with-ttft",
             "--ttft-mode", "full", "--yuanji-run",
         ])
-        fwd = _build_remote_verify_args(rem_args)
-        for flag in ("--all", "--no-stress", "--with-retest92", "--no-cache", "--with-ttft", "--ttft-mode", "full", "--yuanji-run"):
-            self.assertIn(flag, fwd)
-        # Must parse cleanly as `verify` CLI args!
-        ver_args = parser.parse_args(["verify", *fwd])
         self.assertTrue(ver_args.run_all)
         self.assertFalse(ver_args.with_stress)
         self.assertTrue(ver_args.with_retest92)
@@ -263,7 +256,7 @@ class TestEndToEndMockVerification(unittest.TestCase):
                 cache_wait=0.1,
                 token_scale=0.04,
                 arxivmath_score=64.6,
-                node_label="knl-pc",
+                node_label="local",
                 out_dir=out_dir,
                 generate_pdf=has_chrome,
                 quiet=True,
@@ -365,7 +358,7 @@ class TestEndToEndMockVerification(unittest.TestCase):
                 stress_requests=4,
                 token_scale=0.04,
                 arxivmath_score=None,
-                node_label="knl-pc",
+                node_label="local",
                 out_dir=out_dir,
                 generate_pdf=False,
                 quiet=True,
@@ -420,7 +413,7 @@ class TestEndToEndMockVerification(unittest.TestCase):
                 stress_requests=2,
                 token_scale=0.04,
                 arxivmath_score=50.0,
-                node_label="knl-pc",
+                node_label="local",
                 out_dir=out_dir,
                 generate_pdf=False,
                 quiet=True,

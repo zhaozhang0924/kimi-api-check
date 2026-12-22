@@ -1,4 +1,4 @@
-"""Unified CLI for kimi-api-check: remote-run, verify, report, selftest."""
+"""Unified CLI for kimi-api-check: verify, report, selftest."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from .mock_server import MockKimiServer
 from .monitor import HostMonitor
 from .perf_cache import run_cache_ttl_verification, run_stepped_sla_stress, run_ttft_tpot_benchmark
 from .redaction import Redactor, verify_no_secret_leak
-from .remote import run_remote_verify
 from .report import write_all_reports
 from .yuanji_bridge import parse_yuanji_summary, run_yuanji_benchmark
 
@@ -298,12 +297,12 @@ def execute_verify(
     yuanji_run: bool = False,
     yuanji_summary: Optional[str] = None,
     yuanji_dir: Optional[str] = None,
-    node_label: str = "knl-pc",
+    node_label: str = "local",
     out_dir: Optional[Path] = None,
     generate_pdf: bool = True,
     quiet: bool = False,
 ) -> Tuple[Dict[str, Any], Path, Dict[str, Any]]:
-    """Core verification orchestrator (runs on knl-pc or local selftest)."""
+    """Core verification orchestrator."""
     redactor = Redactor(secrets=[api_key])
     started_at = _utc_now()
     run_id = out_dir.name if out_dir else _new_run_id()
@@ -584,61 +583,6 @@ def execute_verify(
     return run_data, out_path, report_info
 
 
-def _build_remote_verify_args(args: argparse.Namespace) -> List[str]:
-    """Build the remote `verify` CLI argument list, forwarding all mode & composable switches seamlessly."""
-    verify_args = [
-        "--base-url", args.base_url,
-        "--model", args.model,
-        "--tier", args.tier,
-        "--protocols", args.protocols,
-        "--chat-path", args.chat_path,
-        "--responses-path", args.responses_path,
-        "--messages-path", args.messages_path,
-        "--concurrency", str(args.concurrency),
-        "--stress-requests", str(args.stress_requests),
-        "--timeout", str(args.timeout),
-    ]
-    if getattr(args, "run_all", False):
-        verify_args += ["--all"]
-    if getattr(args, "with_retest92", None) is True:
-        verify_args += ["--with-retest92"]
-    elif getattr(args, "with_retest92", None) is False:
-        verify_args += ["--no-retest92"]
-    if getattr(args, "with_stress", None) is True:
-        verify_args += ["--with-stress"]
-    elif getattr(args, "with_stress", None) is False:
-        verify_args += ["--no-stress"]
-    if getattr(args, "with_ttft", None) is True:
-        verify_args += ["--with-ttft"]
-    elif getattr(args, "with_ttft", None) is False:
-        verify_args += ["--no-ttft"]
-    if getattr(args, "with_cache", None) is True:
-        verify_args += ["--with-cache"]
-    elif getattr(args, "with_cache", None) is False:
-        verify_args += ["--no-cache"]
-    if args.ttft_mode:
-        verify_args += ["--ttft-mode", args.ttft_mode]
-    if args.ttft_samples is not None:
-        verify_args += ["--ttft-samples", str(args.ttft_samples)]
-    if args.cache_wait is not None:
-        verify_args += ["--cache-wait", str(args.cache_wait)]
-    if args.stress_concurrency is not None:
-        verify_args += ["--stress-concurrency", args.stress_concurrency]
-    if args.arxivmath_score is not None:
-        verify_args += ["--arxivmath-score", str(args.arxivmath_score)]
-    if args.yuanji_run:
-        verify_args += ["--yuanji-run"]
-    if args.yuanji_summary:
-        verify_args += ["--yuanji-summary", args.yuanji_summary]
-    if args.insecure:
-        verify_args += ["--insecure"]
-    if args.no_pdf:
-        verify_args += ["--no-pdf"]
-    for h in args.header or []:
-        verify_args += ["--header", h]
-    return verify_args
-
-
 def _cmd_verify(args: argparse.Namespace) -> int:
     api_key = _read_api_key(args)
     if not api_key:
@@ -680,31 +624,6 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     print(f"\n=== 验收结论: {ev['overall_verdict']} ({ev['overall_label']}) ===")
     print(f"产物目录: {out_path}")
     print(f"报告路径: {rep['report_md']} | {rep['report_html']} | PDF={rep['report_pdf'] or rep['pdf_message']}")
-    return 0
-
-
-def _cmd_remote_run(args: argparse.Namespace) -> int:
-    api_key = (os.environ.get("KIMI_API_KEY") or "").strip()
-    if not api_key:
-        print("错误: 请通过环境变量 KIMI_API_KEY=<KEY> 提供密钥，远端将经 SSH stdin 内存传输至 knl-pc。", file=sys.stderr)
-        return 2
-    run_id = args.run_id or _new_run_id("knl")
-    verify_args = _build_remote_verify_args(args)
-
-    local_out = run_remote_verify(
-        host=args.host,
-        remote_dir=args.remote_dir,
-        api_key=api_key,
-        verify_args=verify_args,
-        local_runs_root=Path(args.local_runs_dir).expanduser(),
-        run_id=run_id,
-        sync_first=not args.no_sync,
-    )
-    print(f"\n[remote] 完成！本地拉回目录: {local_out}")
-    for fn in ("report.md", "report.html", "report.pdf", "run.json"):
-        p = local_out / fn
-        if p.exists():
-            print(f"  - {p} ({p.stat().st_size:,} bytes)")
     return 0
 
 
@@ -858,7 +777,7 @@ def _add_common_verify_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--stress-requests", type=int, default=8, help="每档并发请求数（默认 8）")
     p.add_argument("--arxivmath-score", type=float, default=None, help="传入外部实测 arxivmath 分数（原厂基线 64.7959）")
     p.add_argument("--arxivmath-json", default=None, help="从外部评测 JSON 读取 arxivmath 分数")
-    p.add_argument("--yuanji-run", action="store_true", help="联合调用 knl-pc 上的 yuanji-sla-benchmark 压测")
+    p.add_argument("--yuanji-run", action="store_true", help="联合调用本机 yuanji-sla-benchmark 压测")
     p.add_argument("--yuanji-summary", default=None, help="合并已有 yuanji-sla-benchmark 的 perf_summary.json 或目录")
     p.add_argument("--header", action="append", default=[], help="附加自定义非鉴权请求头，格式 'Key: Value'")
     p.add_argument("--timeout", type=float, default=180.0, help="单请求超时秒数（默认 180）")
@@ -873,18 +792,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    # remote-run (PRIMARY RECOMMENDED ENTRYPOINT -> executes on knl-pc!)
-    p_rem = sub.add_parser("remote-run", help="同步至 knl-pc 远端执行验证/压测/监控并拉回全套报告（默认 baseline 仅验证文档一基线）")
-    _add_common_verify_args(p_rem)
-    p_rem.add_argument("--host", default="knl-pc", help="SSH 远端压测主机（默认 knl-pc）")
-    p_rem.add_argument("--remote-dir", default="~/work/kimi-api-check", help="远端仓库路径（默认 ~/work/kimi-api-check）")
-    p_rem.add_argument("--local-runs-dir", default="./runs", help="本地拉回报告根目录（默认 ./runs）")
-    p_rem.add_argument("--run-id", default=None, help="自定义 Run ID")
-    p_rem.add_argument("--no-sync", action="store_true", help="跳过同步步骤直接执行远端已有代码")
-    p_rem.set_defaults(func=_cmd_remote_run)
-
-    # verify (local execution — run directly on the current host, or invoked by remote-run)
-    p_ver = sub.add_parser("verify", help="在当前主机直接执行验证、监控与报告生成（默认 baseline 仅验证文档一基线）")
+    # verify (local execution)
+    p_ver = sub.add_parser("verify", help="执行验证、主机监控与报告生成（默认 baseline 仅验证文档一基线）")
     _add_common_verify_args(p_ver)
     p_ver.add_argument("--api-key-stdin", action="store_true", help="从 stdin 第一行读取 KIMI_API_KEY（避免出现在进程参数中）")
     p_ver.add_argument("--token-scale", type=float, default=1.0, help="Prompt 长度缩放比例（仅测试/调试用，默认 1.0）")
@@ -907,7 +816,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_st.add_argument("--mode", choices=["passing", "defect", "both"], default="both", help="Mock 服务端模式（默认 both）")
     p_st.add_argument("--tier", choices=["both", "baseline", "all", "full"], default="both", help="验证档位（默认 both = 同时测 baseline 默认档与 all 全量档）")
     p_st.add_argument("--out-dir", default=None, help="自测输出目录")
-    p_st.add_argument("--node-label", default="knl-pc", help="节点标签")
+    p_st.add_argument("--node-label", default="local", help="节点标签（默认 local）")
     p_st.add_argument("--no-pdf", action="store_true", help="跳过 PDF 渲染")
     p_st.add_argument("--quiet", action="store_true", help="静默逐条进度日志")
     p_st.set_defaults(func=_cmd_selftest)

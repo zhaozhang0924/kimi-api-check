@@ -2,11 +2,11 @@
 
 面向 **Kimi K3.1 Pro** 供应商与第三方接入网关的生产级 API 自动化验收工具 + 标准 Agent Skill。
 
-- **零外部依赖**：核心全量采用 **Python 3.12 标准库** 实现，无需安装 `httpx` / `requests` / `matplotlib` 等任何第三方 pip 包，在 `knl-pc` 及任意 Linux/macOS 主机开箱即用。
-- **双模式执行与主机监控**：既支持 `verify` 在当前主机直接执行验收与监控，也支持 `remote-run` 一键同步至 `knl-pc`（或任意 SSH 压测机）远端执行、采样 `/proc` 主机资源监控（证明零客户端瓶颈）并拉回报告；API Key 仅通过环境变量 / SSH `stdin` 传入内存，绝不落盘、不进 `ps` 参数、不留日志。
+- **零外部依赖**：核心全量采用 **Python 3.12 标准库** 实现，无需安装 `httpx` / `requests` / `matplotlib` 等任何第三方 pip 包，在任意 Linux/macOS 主机开箱即用。
+- **内置主机资源监控与密钥安全**：验收与压测全程自动采样 `/proc` 主机资源（证明零客户端瓶颈）；API Key 仅通过环境变量 `KIMI_API_KEY`（或 `--api-key-stdin`）传入内存，绝不落盘、不进 `ps` 参数、不留日志。
 - **双标准全覆盖**：
   - **第一部分（置顶 — 对方要求）**：完整落实《Kimi-K3.1-Pro 供应商自测基线标准》全部要求（4 项自测准出 Checklist、TTFT 5 档/快速 3 档冷请求、TPOT avg/P50/P90、70k Warm→30s→Probe 缓存命中率与 TTL、14 项功能达标与兼容性对齐分列验收、`arxivmath` 效果基线）。
-  - **第二部分（置后 — 我方扩展数据）**：完整覆盖《92 项复测报告》全部 92 项 Chat 缺陷用例 + 23 项 Doc 1 扩展及 Responses/Messages 三协议用例（共 **115 项**）、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点压测、无缝融合 [`yuanji-sla-benchmark`](https://github.com/zhaozhang0924/yuanji-sla-benchmark) 压测数据、P0/P1/P2 模型版本缺陷与防降配画像、`knl-pc` 资源监控曲线。
+  - **第二部分（置后 — 我方扩展数据）**：完整覆盖《92 项复测报告》全部 92 项 Chat 缺陷用例 + 23 项 Doc 1 扩展及 Responses/Messages 三协议用例（共 **115 项**）、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点压测、无缝融合 [`yuanji-sla-benchmark`](https://github.com/zhaozhang0924/yuanji-sla-benchmark) 压测数据、P0/P1/P2 模型版本缺陷与防降配画像、执行主机资源监控曲线。
 - **企业级中文交付物**：每次运行自动产出脱敏 `run.json`、`events.jsonl`、`report.md`、离线单文件 `report.html`（含内联 SVG TTFT/TPOT 柱状图、11 维度雷达图、92 项状态色块矩阵、SLA 吞吐利用率曲线与主机监控图）及 Chrome Headless `report.pdf`。
 
 ---
@@ -18,13 +18,7 @@
 无需传入 `--tier`，默认即严格验证《Kimi-K3.1-Pro 供应商自测基线标准》全部内容（三协议探活 + Doc 1 14 项核心兼容性 44 用例 + TTFT/TPOT 16k/64k/100k×10 + 70k Warm→30s→Probe 缓存 + 4 项 Checklist），**不跑** 92 项扩展复测、**不跑**阶梯并发压测、**不跑** `yuanji-sla-benchmark`：
 
 ```bash
-# 本机直接执行
 KIMI_API_KEY="sk-your-key" python3 kimi_check.py verify \
-  --base-url "https://api.vendor.example.com" \
-  --model "kimi-k3.1-pro"
-
-# 或通过 SSH 同步至远端压测机（如 knl-pc）执行并拉回报告
-KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
   --base-url "https://api.vendor.example.com" \
   --model "kimi-k3.1-pro"
 ```
@@ -34,7 +28,7 @@ KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
 需要同时跑完 Doc 1 基线 + Doc 2 完整 92 项缺陷复测 + 三协议扩展（共 115 项）+ 内置阶梯并发 SLA 压测 (`c=1,4,8`) 时，直接追加 `--all`：
 
 ```bash
-KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
+KIMI_API_KEY="sk-your-key" python3 kimi_check.py verify \
   --base-url "https://api.vendor.example.com" \
   --model "kimi-k3.1-pro" \
   --all
@@ -51,7 +45,7 @@ KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
 | **`retest92`** | — | Doc 2 全部 **92 项** Chat 缺陷复测 | ✗ | ✗ | ✗ | **~45k - 65k** | 缺陷修复后精准回归 92 项边界与参数用例 |
 | **`smoke`** | — | Doc 1 核心子集 **18 项** | `quick` (16k/64k/100k ×2) | ✗ | ✗ | **~359k - 408k** | 拿 Key 后 1~2 分钟快速冒烟连通与首字速度 |
 
-### 4. 可组合模块开关（覆盖任意预设，`remote-run` 自动透传至 `knl-pc`）
+### 4. 可组合模块开关（覆盖任意预设）
 
 任意预设均可与以下开关自由叠加，启动时会在 stdout 与 `events.jsonl` 打印完整解析方案（各模块 ON/OFF 与动态 Token 预估区间）：
 
@@ -62,13 +56,13 @@ KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
 | `--with-stress` / `--no-stress` | 单独开启 / 关闭阶梯并发 SLA 压测（默认 `1,4,8`） | `--tier baseline --with-stress --stress-concurrency 1,4,8,16` |
 | `--with-ttft` / `--no-ttft` | 单独开启 / 关闭 TTFT/TPOT（配合 `--ttft-mode quick\|full\|skip`、`--ttft-samples N`） | `--tier baseline --no-ttft` 或 `--tier baseline --ttft-mode full` |
 | `--with-cache` / `--no-cache` | 单独开启 / 关闭 70k 缓存验证（`--skip-cache` 为兼容别名，配合 `--cache-wait N`） | `--tier compat-only --with-cache` |
-| `--yuanji-run` / `--yuanji-summary` | 联合调用或事后融合 `knl-pc` 上的 `yuanji-sla-benchmark` 压测 | `--all --yuanji-run --arxivmath-score 64.2` |
+| `--yuanji-run` / `--yuanji-summary` | 联合调用或事后融合 `yuanji-sla-benchmark` 压测 | `--all --yuanji-run --arxivmath-score 64.2` |
 
 ### 5. 结合 `yuanji-sla-benchmark` 与 `arxivmath` 实测分
 
 ```bash
 # 方式 A：全量验收期间联合触发 yuanji-sla-benchmark
-KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
+KIMI_API_KEY="sk-your-key" python3 kimi_check.py verify \
   --base-url "https://api.vendor.example.com" \
   --model "kimi-k3.1-pro" \
   --all \
@@ -125,7 +119,7 @@ kimi-api-check/
 │   ├── media.py              # 纯 Python 合法 PNG 与 1702B H.264 MP4/SVG 生成器
 │   ├── redaction.py          # API Key / 鉴权头 / 宿主机路径脱敏引擎
 │   ├── http_client.py        # 纯标准库 HTTP + 三协议 SSE 流式客户端
-│   ├── monitor.py            # Linux /proc 主机资源监控采样器（knl-pc）
+│   ├── monitor.py            # Linux /proc 主机资源监控采样器
 │   ├── cases_doc2.py         # Doc 2 完整 92 项缺陷复测套件
 │   ├── cases_protocols.py    # Doc 1 扩展 Chat + Responses + Messages 协议套件
 │   ├── perf_cache.py         # 冷 TTFT/TPOT、70k 缓存与阶梯并发 SLA 压测引擎
@@ -133,8 +127,7 @@ kimi-api-check/
 │   ├── evaluator.py          # 严格准出判定、14 项双结论与 P0/P1/P2 缺陷画像
 │   ├── report.py             # Markdown / HTML(内联 SVG) / Chrome PDF 报告渲染器
 │   ├── mock_server.py        # 内置三协议 Mock Kimi 服务端（passing / defect 双模式）
-│   ├── remote.py             # knl-pc 同步、stdin 安全传密钥与产物拉回模块
-│   └── cli.py                # 统一 CLI (remote-run / verify / report / selftest)
+│   └── cli.py                # 统一 CLI (verify / report / selftest)
 └── tests/
     └── test_kimi_api_check.py # 完整自动化单元测试
 ```

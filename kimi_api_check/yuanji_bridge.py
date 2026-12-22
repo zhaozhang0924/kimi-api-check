@@ -1,4 +1,4 @@
-"""Seamless integration bridge with yuanji-sla-benchmark (THVV) on knl-pc."""
+"""Seamless integration bridge with yuanji-sla-benchmark (THVV)."""
 
 from __future__ import annotations
 
@@ -120,7 +120,7 @@ def run_yuanji_benchmark(
     admission_model: str = "kimi-k3.1-pro",
     redactor: Optional[Redactor] = None,
 ) -> Dict[str, Any]:
-    """Invoke yuanji-sla-benchmark on knl-pc passing API_KEY strictly via env (not argv)."""
+    """Invoke yuanji-sla-benchmark passing API_KEY strictly via env (not argv)."""
     info = detect_yuanji_repo(yuanji_dir)
     if not info["found"]:
         return {"available": False, "executed": False, "reason": "未在本机检测到 yuanji-sla-benchmark 仓库"}
@@ -129,7 +129,7 @@ def run_yuanji_benchmark(
             "available": False,
             "executed": False,
             "repo_found": True,
-            "reason": "检测到 yuanji-sla-benchmark 但尚未初始化 .venv（可在 knl-pc 执行 bash ~/work/yuanji-sla-benchmark/thvv/quickstart.sh setup 后启用）",
+            "reason": "检测到 yuanji-sla-benchmark 但尚未初始化 .venv（请先执行 bash ~/work/yuanji-sla-benchmark/thvv/quickstart.sh setup 后启用）",
         }
 
     full_url = join_url(base_url, chat_path)
