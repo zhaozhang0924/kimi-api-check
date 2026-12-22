@@ -263,3 +263,37 @@ KNOWN_DIFFERENCES: List[Dict[str, str]] = [
         "description": "Chat 指定函数对象与 K3.1 Pro 始终开启思考不兼容，原厂预期返回 400。",
     },
 ]
+
+# Validation mode presets metadata (Doc 1 baseline is the default!)
+VALIDATION_MODES: Dict[str, Dict[str, str]] = {
+    "baseline": {
+        "label": "默认 · 仅客户文档一基线标准",
+        "summary": "三协议探活 + Doc 1 14项核心兼容(44用例) + TTFT/TPOT(16k/64k/100k×10) + 70k缓存 + 4项Checklist",
+        "est_tokens": "~1.91M - 2.16M",
+    },
+    "all": {
+        "label": "全量 · 文档一基线 + 92项复测 + 并发压测",
+        "summary": "Doc 1基线 + Doc 2完整92项 + 三协议扩展(共115用例) + TTFT/TPOT + 70k缓存 + 阶梯并发SLA压测(c=1,4,8)",
+        "est_tokens": "~2.00M - 2.29M",
+    },
+    "compat-only": {
+        "label": "仅文档一核心兼容性 · 极省 Token",
+        "summary": "三协议探活 + Doc 1 14项核心兼容(44用例)，跳过长文本TTFT与70k缓存",
+        "est_tokens": "~15k - 25k",
+    },
+    "perf-only": {
+        "label": "仅文档一性能与缓存",
+        "summary": "三协议连通探活 + TTFT/TPOT(16k/64k/100k×10) + 70k Warm→30s→Probe 缓存验证",
+        "est_tokens": "~1.90M - 2.13M",
+    },
+    "retest92": {
+        "label": "仅报告二 92 项缺陷复测",
+        "summary": "三协议连通探活 + Doc 2 完整92项Chat缺陷与边界复测，跳过TTFT/缓存/并发压测",
+        "est_tokens": "~45k - 65k",
+    },
+    "smoke": {
+        "label": "快速冒烟",
+        "summary": "三协议探活 + Doc 1核心子集(18用例) + 快速TTFT(16k/64k/100k×2)，跳过缓存与压测",
+        "est_tokens": "~359k - 408k",
+    },
+}

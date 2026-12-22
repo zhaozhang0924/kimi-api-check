@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import __version__
-from .baselines import DEFAULT_MODEL, PROTOCOL_PATHS
-from .cases_doc2 import CaseSpec, build_doc2_cases
+from .baselines import DEFAULT_MODEL, PROTOCOL_PATHS, VALIDATION_MODES
+from .cases_doc2 import CaseSpec, SMOKE_CASE_IDS, build_doc2_cases
 from .cases_protocols import build_doc1_extended_cases, probe_protocols
 from .evaluator import evaluate_run
 from .http_client import HttpClient
@@ -64,17 +64,226 @@ def _load_arxivmath_score(args: argparse.Namespace) -> Optional[float]:
     return None
 
 
+def _fmt_token_range(lo: int, hi: int) -> str:
+    if hi >= 1_000_000:
+        return f"~{lo / 1_000_000:.2f}M - {hi / 1_000_000:.2f}M tokens"
+    if hi >= 1_000:
+        return f"~{max(1, round(lo / 1_000))}k - {max(1, round(hi / 1_000))}k tokens"
+    return f"~{lo} - {hi} tokens"
+
+
+def resolve_execution_plan(
+    *,
+    tier: str = "baseline",
+    run_all: bool = False,
+    protocols_arg: str = "auto",
+    with_retest92: Optional[bool] = None,
+    with_stress: Optional[bool] = None,
+    with_ttft: Optional[bool] = None,
+    with_cache: Optional[bool] = None,
+    skip_cache: bool = False,
+    ttft_mode: Optional[str] = None,
+    ttft_samples: Optional[int] = None,
+    cache_wait: Optional[float] = None,
+    stress_concurrency: Optional[str] = None,
+    stress_requests: int = 8,
+    yuanji_run: bool = False,
+    yuanji_summary: Optional[str] = None,
+    token_scale: float = 1.0,
+) -> Dict[str, Any]:
+    """Resolve preset (--tier / --all) + composable switches into a concrete execution plan."""
+    preset = "all" if (run_all or tier == "full") else tier
+    preset_defaults: Dict[str, Dict[str, Any]] = {
+        "baseline": {"case_suite": "doc1_core", "retest92": False, "ttft_mode": "quick", "ttft_samples": 10, "cache": True, "stress": False},
+        "all": {"case_suite": "all", "retest92": True, "ttft_mode": "quick", "ttft_samples": 10, "cache": True, "stress": True},
+        "compat-only": {"case_suite": "doc1_core", "retest92": False, "ttft_mode": "skip", "ttft_samples": 0, "cache": False, "stress": False},
+        "perf-only": {"case_suite": "none", "retest92": False, "ttft_mode": "quick", "ttft_samples": 10, "cache": True, "stress": False},
+        "retest92": {"case_suite": "retest92", "retest92": True, "ttft_mode": "skip", "ttft_samples": 0, "cache": False, "stress": False},
+        "smoke": {"case_suite": "smoke", "retest92": False, "ttft_mode": "quick", "ttft_samples": 2, "cache": False, "stress": False},
+    }
+    if preset not in preset_defaults:
+        raise ValueError(f"Unsupported tier/preset: {tier}")
+    base = preset_defaults[preset]
+
+    # 1. Case suite & 92-item Doc 2 toggle
+    case_suite = str(base["case_suite"])
+    retest92_on = bool(base["retest92"])
+    if with_retest92 is True:
+        retest92_on = True
+        case_suite = "retest92" if case_suite == "none" else "all"
+    elif with_retest92 is False:
+        retest92_on = False
+        if case_suite == "all":
+            case_suite = "doc1_core"
+        elif case_suite == "retest92":
+            case_suite = "none"
+
+    suite_counts = {"doc1_core": 44, "all": 115, "retest92": 92, "smoke": len(SMOKE_CASE_IDS), "none": 0}
+    case_count = suite_counts[case_suite]
+    doc1_core_on = case_suite in ("doc1_core", "all", "smoke")
+
+    # 2. TTFT / TPOT toggle
+    if with_ttft is False:
+        resolved_ttft_mode = "skip"
+    elif with_ttft is True:
+        if ttft_mode in ("quick", "full"):
+            resolved_ttft_mode = ttft_mode
+        else:
+            resolved_ttft_mode = base["ttft_mode"] if base["ttft_mode"] != "skip" else "quick"
+    elif ttft_mode is not None:
+        resolved_ttft_mode = ttft_mode
+    else:
+        resolved_ttft_mode = str(base["ttft_mode"])
+
+    ttft_on = resolved_ttft_mode != "skip"
+    if not ttft_on:
+        resolved_ttft_samples = 0
+    elif ttft_samples is not None:
+        resolved_ttft_samples = int(ttft_samples)
+    else:
+        resolved_ttft_samples = int(base["ttft_samples"]) if base["ttft_samples"] > 0 else 10
+
+    # 3. Cache 70k toggle
+    if skip_cache or with_cache is False:
+        cache_on = False
+    elif with_cache is True:
+        cache_on = True
+    else:
+        cache_on = bool(base["cache"])
+    resolved_cache_wait = float(cache_wait) if cache_wait is not None else 30.0
+
+    # 4. Stepped concurrency SLA stress toggle
+    parsed_levels = (
+        [int(x.strip()) for x in stress_concurrency.split(",") if x.strip()]
+        if stress_concurrency is not None
+        else []
+    )
+    if with_stress is False:
+        stress_on = False
+        stress_levels: List[int] = []
+    elif with_stress is True:
+        stress_on = True
+        stress_levels = parsed_levels if parsed_levels else [1, 4, 8]
+    elif stress_concurrency is not None:
+        stress_levels = parsed_levels
+        stress_on = bool(stress_levels)
+    else:
+        stress_on = bool(base["stress"])
+        stress_levels = [1, 4, 8] if stress_on else []
+
+    # 5. Dynamic rough estimated token range
+    est_lo, est_hi = 200, 400  # protocol connectivity probes
+    case_tok_map = {
+        "doc1_core": (15_000, 25_000),
+        "all": (55_000, 80_000),
+        "retest92": (45_000, 65_000),
+        "smoke": (6_000, 10_000),
+        "none": (0, 0),
+    }
+    c_lo, c_hi = case_tok_map[case_suite]
+    est_lo += c_lo
+    est_hi += c_hi
+
+    if ttft_on:
+        per_round_in = 180_000 if resolved_ttft_mode == "quick" else 355_000
+        buckets_n = 3 if resolved_ttft_mode == "quick" else 5
+        ttft_base = int((per_round_in * token_scale + buckets_n * 256) * resolved_ttft_samples)
+        est_lo += int(ttft_base * 0.98)
+        est_hi += int(ttft_base * 1.10)
+
+    if cache_on:
+        cache_base = int(140_000 * token_scale)
+        est_lo += int(cache_base * 0.95)
+        est_hi += int(cache_base * 1.10)
+
+    if stress_on and stress_levels:
+        total_reqs = sum(max(c, stress_requests) for c in stress_levels)
+        stress_base = int(total_reqs * (2048 * token_scale + 160))
+        est_lo += int(stress_base * 0.90)
+        est_hi += int(stress_base * 1.20)
+
+    mode_meta = VALIDATION_MODES.get(preset, {"label": preset, "summary": ""})
+    return {
+        "preset": preset,
+        "raw_tier": tier,
+        "all_flag": bool(run_all),
+        "preset_label": mode_meta["label"],
+        "protocols_arg": protocols_arg,
+        "case_suite": case_suite,
+        "case_count": case_count,
+        "ttft_mode": resolved_ttft_mode,
+        "ttft_samples": resolved_ttft_samples,
+        "cache_wait_s": resolved_cache_wait,
+        "stress_levels": stress_levels,
+        "stress_requests": stress_requests,
+        "modules": {
+            "protocol_probe": True,
+            "doc1_core_compat": doc1_core_on,
+            "retest92": retest92_on,
+            "ttft_tpot": ttft_on,
+            "cache_70k": cache_on,
+            "stress": stress_on,
+            "yuanji_run": bool(yuanji_run),
+            "yuanji_summary": bool(yuanji_summary),
+        },
+        "estimated_tokens_min": est_lo,
+        "estimated_tokens_max": est_hi,
+        "estimated_tokens_label": _fmt_token_range(est_lo, est_hi),
+    }
+
+
+def format_execution_plan(plan: Dict[str, Any]) -> str:
+    """Format a human-readable summary of resolved ON/OFF modules and rough token range."""
+    mods = plan["modules"]
+    suite = plan["case_suite"]
+    doc1_desc = (
+        f"Doc 1 14 项核心兼容性套件 ({plan['case_count']} 项，含全部 14 项要求)"
+        if suite == "doc1_core"
+        else (
+            f"Doc 1 核心子集 ({plan['case_count']} 项冒烟)"
+            if suite == "smoke"
+            else (
+                "Doc 1 14 项核心 + 扩展三协议用例 (已包含在全量 115 项中)"
+                if suite == "all"
+                else "未开启（可用 --tier baseline 或 --tier compat-only 开启）"
+            )
+        )
+    )
+    lines = [
+        f"解析执行方案: preset={plan['preset']}（{plan['preset_label']}）",
+        f"  - [ON ] 三协议连通性探活 (protocols={plan['protocols_arg']})",
+        f"  - [{'ON ' if mods['doc1_core_compat'] else 'OFF'}] Doc 1 核心兼容性: {doc1_desc}",
+        f"  - [{'ON ' if mods['retest92'] else 'OFF'}] Doc 2 完整 92 项缺陷复测: "
+        + ("已开启 (92 项全量)" if mods["retest92"] else "未开启（可用 --with-retest92 或 --all 开启）"),
+        f"  - [{'ON ' if mods['ttft_tpot'] else 'OFF'}] Doc 1 TTFT/TPOT 冷请求基线: "
+        + (f"mode={plan['ttft_mode']}, samples={plan['ttft_samples']}" if mods["ttft_tpot"] else "已跳过（可用 --with-ttft 开启）"),
+        f"  - [{'ON ' if mods['cache_70k'] else 'OFF'}] Doc 1 70k 缓存验证: "
+        + (f"Warm → {plan['cache_wait_s']}s → Probe" if mods["cache_70k"] else "已跳过（可用 --with-cache 开启）"),
+        f"  - [{'ON ' if mods['stress'] else 'OFF'}] 阶梯并发 SLA 压测: "
+        + (f"levels={plan['stress_levels']}, reqs/level={plan['stress_requests']}" if mods["stress"] else "未开启（可用 --with-stress 或 --all 开启）"),
+        f"  - [{'ON ' if (mods['yuanji_run'] or mods['yuanji_summary']) else 'OFF'}] yuanji-sla-benchmark 联动: "
+        + ("已开启" if (mods["yuanji_run"] or mods["yuanji_summary"]) else "未开启（可用 --yuanji-run / --yuanji-summary 开启）"),
+        f"  - 预估 Token 消耗区间: {plan['estimated_tokens_label']}",
+    ]
+    return "\n".join(lines)
+
+
 def execute_verify(
     *,
     base_url: str,
     api_key: str,
     model: str = DEFAULT_MODEL,
-    tier: str = "full",
+    tier: str = "baseline",
+    run_all: bool = False,
     protocols_arg: str = "auto",
     chat_path: str = PROTOCOL_PATHS["chat"],
     responses_path: str = PROTOCOL_PATHS["responses"],
     messages_path: str = PROTOCOL_PATHS["messages"],
     concurrency: int = 4,
+    with_retest92: Optional[bool] = None,
+    with_stress: Optional[bool] = None,
+    with_ttft: Optional[bool] = None,
+    with_cache: Optional[bool] = None,
     ttft_mode: Optional[str] = None,
     ttft_samples: Optional[int] = None,
     cache_wait: Optional[float] = None,
@@ -111,19 +320,30 @@ def execute_verify(
             msg = clean.get("message") or json.dumps({k: v for k, v in clean.items() if k not in ("ts", "phase")}, ensure_ascii=False)
             print(f"[{phase}] {msg}", flush=True)
 
-    # Defaults by tier
-    if ttft_mode is None:
-        ttft_mode = {"smoke": "quick", "baseline": "quick", "full": "quick", "retest92": "skip"}.get(tier, "quick")
-    if ttft_samples is None:
-        ttft_samples = 2 if tier == "smoke" else 10
-    if cache_wait is None:
-        cache_wait = 30.0
-    if tier in ("smoke", "retest92"):
-        skip_cache = True
-    if stress_concurrency is None:
-        stress_levels = [1, 4, 8] if tier == "full" else []
-    else:
-        stress_levels = [int(x.strip()) for x in stress_concurrency.split(",") if x.strip()]
+    plan = resolve_execution_plan(
+        tier=tier,
+        run_all=run_all,
+        protocols_arg=protocols_arg,
+        with_retest92=with_retest92,
+        with_stress=with_stress,
+        with_ttft=with_ttft,
+        with_cache=with_cache,
+        skip_cache=skip_cache,
+        ttft_mode=ttft_mode,
+        ttft_samples=ttft_samples,
+        cache_wait=cache_wait,
+        stress_concurrency=stress_concurrency,
+        stress_requests=stress_requests,
+        yuanji_run=yuanji_run,
+        yuanji_summary=yuanji_summary,
+        token_scale=token_scale,
+    )
+    resolved_tier = plan["preset"]
+    resolved_ttft_mode = plan["ttft_mode"]
+    resolved_ttft_samples = plan["ttft_samples"]
+    resolved_cache_wait = plan["cache_wait_s"]
+    run_cache = plan["modules"]["cache_70k"]
+    stress_levels = plan["stress_levels"]
 
     custom_paths = {"chat": chat_path, "responses": responses_path, "messages": messages_path}
     if protocols_arg == "auto":
@@ -144,20 +364,33 @@ def execute_verify(
     monitor.start()
 
     try:
-        log_event({"phase": "init", "message": f"开始 Kimi K3.1 Pro 验证 (tier={tier}, model={model}, node={node_label}, url={redactor.mask_url(base_url)})"})
+        log_event(
+            {
+                "phase": "init",
+                "message": (
+                    f"开始 Kimi K3.1 Pro 验证 (preset={resolved_tier}, model={model}, "
+                    f"node={node_label}, url={redactor.mask_url(base_url)})"
+                ),
+            }
+        )
+        log_event({"phase": "plan", "message": format_execution_plan(plan), "execution_plan": plan})
 
         # 1. Protocol discovery & connectivity
         protocols = probe_protocols(client, model, req_protocols, custom_paths=custom_paths)
         for pname, pinfo in protocols.items():
             log_event({"phase": "probe", "protocol": pname, "status": pinfo["status"], "http": pinfo.get("http_status"), "reason": pinfo.get("reason")})
 
-        # 2. Build test case list based on tier
+        # 2. Build test case list based on resolved execution plan
         doc2_cases = build_doc2_cases()
         ext_cases = build_doc1_extended_cases()
-        if tier == "smoke":
-            smoke_ids = {"D2-15", "D2-16", "D2-17", "D2-18", "D2-19", "D2-23", "D2-24", "D2-46", "D2-59", "D2-69", "D2-74", "D2-77", "D2-85", "EXT-C01", "EXT-C05", "EXT-C06", "EXT-C09", "EXT-R01", "EXT-M01"}
-            selected_cases = [c for c in (doc2_cases + ext_cases) if c.case_id in smoke_ids]
-        elif tier == "retest92":
+        suite = plan["case_suite"]
+        if suite == "none":
+            selected_cases: List[CaseSpec] = []
+        elif suite == "smoke":
+            selected_cases = [c for c in (doc2_cases + ext_cases) if c.case_id in SMOKE_CASE_IDS]
+        elif suite == "doc1_core":
+            selected_cases = [c for c in (doc2_cases + ext_cases) if c.doc1_core]
+        elif suite == "retest92":
             selected_cases = doc2_cases
         else:
             selected_cases = doc2_cases + ext_cases
@@ -174,6 +407,7 @@ def execute_verify(
                     "compat_group": spec.compat_group,
                     "level": spec.level,
                     "source": spec.source,
+                    "doc1_core": spec.doc1_core,
                     "status": "skipped",
                     "http_status": None,
                     "e2e_ms": None,
@@ -201,6 +435,7 @@ def execute_verify(
                 "compat_group": spec.compat_group,
                 "level": spec.level,
                 "source": spec.source,
+                "doc1_core": spec.doc1_core,
                 "status": status,
                 "http_status": resp.status if resp else None,
                 "e2e_ms": resp.e2e_ms if resp else None,
@@ -220,37 +455,40 @@ def execute_verify(
             return rec
 
         case_results_map: Dict[str, Dict[str, Any]] = {}
-        log_event({"phase": "cases", "message": f"开始执行 {len(selected_cases)} 项功能与缺陷用例 (concurrency={concurrency})..."})
-        with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
-            fut_map = {ex.submit(_exec_one, spec): spec for spec in selected_cases}
-            done_cnt = 0
-            for fut in as_completed(fut_map):
-                spec = fut_map[fut]
-                rec = fut.result()
-                case_results_map[spec.case_id] = rec
-                done_cnt += 1
-                if done_cnt % 20 == 0 or rec["status"] in ("failed", "blocked") or done_cnt == len(selected_cases):
-                    log_event(
-                        {
-                            "phase": "cases",
-                            "progress": f"{done_cnt}/{len(selected_cases)}",
-                            "case_id": rec["case_id"],
-                            "status": rec["status"],
-                            "http": rec["http_status"],
-                            "e2e_ms": rec["e2e_ms"],
-                        }
-                    )
+        if selected_cases:
+            log_event({"phase": "cases", "message": f"开始执行 {len(selected_cases)} 项功能与兼容性用例 (suite={suite}, concurrency={concurrency})..."})
+            with ThreadPoolExecutor(max_workers=max(1, concurrency)) as ex:
+                fut_map = {ex.submit(_exec_one, spec): spec for spec in selected_cases}
+                done_cnt = 0
+                for fut in as_completed(fut_map):
+                    spec = fut_map[fut]
+                    rec = fut.result()
+                    case_results_map[spec.case_id] = rec
+                    done_cnt += 1
+                    if done_cnt % 20 == 0 or rec["status"] in ("failed", "blocked") or done_cnt == len(selected_cases):
+                        log_event(
+                            {
+                                "phase": "cases",
+                                "progress": f"{done_cnt}/{len(selected_cases)}",
+                                "case_id": rec["case_id"],
+                                "status": rec["status"],
+                                "http": rec["http_status"],
+                                "e2e_ms": rec["e2e_ms"],
+                            }
+                        )
+        else:
+            log_event({"phase": "cases", "message": f"当前模式 (preset={resolved_tier}, suite=none) 跳过功能兼容性用例执行"})
         case_results = [case_results_map[s.case_id] for s in selected_cases]
 
-        # 4. TTFT & TPOT cold-request benchmark (only if chat is available)
-        if (protocols.get("chat") or {}).get("enabled"):
-            log_event({"phase": "ttft_tpot", "message": f"执行 TTFT/TPOT 冷请求基线测试 (mode={ttft_mode}, samples={ttft_samples})..."})
+        # 4. TTFT & TPOT cold-request benchmark (only if chat is available and enabled)
+        if (protocols.get("chat") or {}).get("enabled") and resolved_ttft_mode != "skip":
+            log_event({"phase": "ttft_tpot", "message": f"执行 TTFT/TPOT 冷请求基线测试 (mode={resolved_ttft_mode}, samples={resolved_ttft_samples})..."})
             ttft_tpot_res = run_ttft_tpot_benchmark(
                 client,
                 chat_path,
                 model,
-                mode=ttft_mode,
-                samples_per_bucket=ttft_samples,
+                mode=resolved_ttft_mode,
+                samples_per_bucket=resolved_ttft_samples,
                 token_scale=token_scale,
                 on_event=log_event,
             )
@@ -258,13 +496,13 @@ def execute_verify(
             ttft_tpot_res = run_ttft_tpot_benchmark(client, chat_path, model, mode="skip")
 
         # 5. Cache 70k Warm -> 30s -> Probe
-        if (protocols.get("chat") or {}).get("enabled") and not skip_cache:
-            log_event({"phase": "cache", "message": f"执行 70k Warm → {cache_wait}s → Probe 缓存验证..."})
+        if (protocols.get("chat") or {}).get("enabled") and run_cache:
+            log_event({"phase": "cache", "message": f"执行 70k Warm → {resolved_cache_wait}s → Probe 缓存验证..."})
             cache_res = run_cache_ttl_verification(
                 client,
                 chat_path,
                 model,
-                wait_seconds=cache_wait,
+                wait_seconds=resolved_cache_wait,
                 token_scale=token_scale,
                 skip=False,
                 on_event=log_event,
@@ -308,13 +546,15 @@ def execute_verify(
 
     finished_at = _utc_now()
     run_data: Dict[str, Any] = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "tool_version": __version__,
         "meta": {
             "run_id": run_id,
             "base_url_masked": redactor.mask_url(base_url),
             "model": model,
-            "tier": tier,
+            "tier": resolved_tier,
+            "raw_tier": tier,
+            "execution_plan": plan,
             "node_label": node_label,
             "started_at": started_at,
             "finished_at": finished_at,
@@ -344,6 +584,61 @@ def execute_verify(
     return run_data, out_path, report_info
 
 
+def _build_remote_verify_args(args: argparse.Namespace) -> List[str]:
+    """Build the remote `verify` CLI argument list, forwarding all mode & composable switches seamlessly."""
+    verify_args = [
+        "--base-url", args.base_url,
+        "--model", args.model,
+        "--tier", args.tier,
+        "--protocols", args.protocols,
+        "--chat-path", args.chat_path,
+        "--responses-path", args.responses_path,
+        "--messages-path", args.messages_path,
+        "--concurrency", str(args.concurrency),
+        "--stress-requests", str(args.stress_requests),
+        "--timeout", str(args.timeout),
+    ]
+    if getattr(args, "run_all", False):
+        verify_args += ["--all"]
+    if getattr(args, "with_retest92", None) is True:
+        verify_args += ["--with-retest92"]
+    elif getattr(args, "with_retest92", None) is False:
+        verify_args += ["--no-retest92"]
+    if getattr(args, "with_stress", None) is True:
+        verify_args += ["--with-stress"]
+    elif getattr(args, "with_stress", None) is False:
+        verify_args += ["--no-stress"]
+    if getattr(args, "with_ttft", None) is True:
+        verify_args += ["--with-ttft"]
+    elif getattr(args, "with_ttft", None) is False:
+        verify_args += ["--no-ttft"]
+    if getattr(args, "with_cache", None) is True:
+        verify_args += ["--with-cache"]
+    elif getattr(args, "with_cache", None) is False:
+        verify_args += ["--no-cache"]
+    if args.ttft_mode:
+        verify_args += ["--ttft-mode", args.ttft_mode]
+    if args.ttft_samples is not None:
+        verify_args += ["--ttft-samples", str(args.ttft_samples)]
+    if args.cache_wait is not None:
+        verify_args += ["--cache-wait", str(args.cache_wait)]
+    if args.stress_concurrency is not None:
+        verify_args += ["--stress-concurrency", args.stress_concurrency]
+    if args.arxivmath_score is not None:
+        verify_args += ["--arxivmath-score", str(args.arxivmath_score)]
+    if args.yuanji_run:
+        verify_args += ["--yuanji-run"]
+    if args.yuanji_summary:
+        verify_args += ["--yuanji-summary", args.yuanji_summary]
+    if args.insecure:
+        verify_args += ["--insecure"]
+    if args.no_pdf:
+        verify_args += ["--no-pdf"]
+    for h in args.header or []:
+        verify_args += ["--header", h]
+    return verify_args
+
+
 def _cmd_verify(args: argparse.Namespace) -> int:
     api_key = _read_api_key(args)
     if not api_key:
@@ -354,15 +649,19 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         api_key=api_key,
         model=args.model,
         tier=args.tier,
+        run_all=args.run_all,
         protocols_arg=args.protocols,
         chat_path=args.chat_path,
         responses_path=args.responses_path,
         messages_path=args.messages_path,
         concurrency=args.concurrency,
+        with_retest92=args.with_retest92,
+        with_stress=args.with_stress,
+        with_ttft=args.with_ttft,
+        with_cache=args.with_cache,
         ttft_mode=args.ttft_mode,
         ttft_samples=args.ttft_samples,
         cache_wait=args.cache_wait,
-        skip_cache=args.skip_cache,
         stress_concurrency=args.stress_concurrency,
         stress_requests=args.stress_requests,
         token_scale=args.token_scale,
@@ -390,40 +689,7 @@ def _cmd_remote_run(args: argparse.Namespace) -> int:
         print("错误: 请通过环境变量 KIMI_API_KEY=<KEY> 提供密钥，远端将经 SSH stdin 内存传输至 knl-pc。", file=sys.stderr)
         return 2
     run_id = args.run_id or _new_run_id("knl")
-    verify_args = [
-        "--base-url", args.base_url,
-        "--model", args.model,
-        "--tier", args.tier,
-        "--protocols", args.protocols,
-        "--chat-path", args.chat_path,
-        "--responses-path", args.responses_path,
-        "--messages-path", args.messages_path,
-        "--concurrency", str(args.concurrency),
-        "--stress-requests", str(args.stress_requests),
-        "--timeout", str(args.timeout),
-    ]
-    if args.ttft_mode:
-        verify_args += ["--ttft-mode", args.ttft_mode]
-    if args.ttft_samples is not None:
-        verify_args += ["--ttft-samples", str(args.ttft_samples)]
-    if args.cache_wait is not None:
-        verify_args += ["--cache-wait", str(args.cache_wait)]
-    if args.skip_cache:
-        verify_args += ["--skip-cache"]
-    if args.stress_concurrency is not None:
-        verify_args += ["--stress-concurrency", args.stress_concurrency]
-    if args.arxivmath_score is not None:
-        verify_args += ["--arxivmath-score", str(args.arxivmath_score)]
-    if args.yuanji_run:
-        verify_args += ["--yuanji-run"]
-    if args.yuanji_summary:
-        verify_args += ["--yuanji-summary", args.yuanji_summary]
-    if args.insecure:
-        verify_args += ["--insecure"]
-    if args.no_pdf:
-        verify_args += ["--no-pdf"]
-    for h in args.header or []:
-        verify_args += ["--header", h]
+    verify_args = _build_remote_verify_args(args)
 
     local_out = run_remote_verify(
         host=args.host,
@@ -462,60 +728,85 @@ def _cmd_report(args: argparse.Namespace) -> int:
 def _cmd_selftest(args: argparse.Namespace) -> int:
     secret_key = "sk-selftest-secret-kimi-9876543210-must-never-leak"
     modes = ["passing", "defect"] if args.mode == "both" else [args.mode]
+    tiers = ["baseline", "all"] if args.tier == "both" else (["all"] if args.tier == "full" else [args.tier])
     out_root = Path(args.out_dir).expanduser() if args.out_dir else (Path.cwd() / "runs" / _new_run_id("selftest"))
     all_ok = True
 
-    for m in modes:
-        print(f"\n================ SELFTEST MODE: {m.upper()} ================", flush=True)
-        sub_out = out_root / m
-        with MockKimiServer(api_key=secret_key, mode=m) as srv:
-            run_data, out_path, rep = execute_verify(
-                base_url=srv.base_url,
-                api_key=secret_key,
-                model=DEFAULT_MODEL,
-                tier="full",
-                protocols_arg="auto",
-                concurrency=6,
-                ttft_mode="quick",
-                ttft_samples=3,
-                cache_wait=0.2,
-                skip_cache=False,
-                stress_concurrency="1,4",
-                stress_requests=6,
-                token_scale=0.05,
-                arxivmath_score=64.5 if m == "passing" else 55.0,
-                node_label=args.node_label,
-                out_dir=sub_out,
-                generate_pdf=not args.no_pdf,
-                quiet=args.quiet,
+    for t in tiers:
+        for m in modes:
+            print(f"\n================ SELFTEST: TIER={t.upper()} | MODE={m.upper()} ================", flush=True)
+            sub_out = out_root / f"{t}-{m}"
+            with MockKimiServer(api_key=secret_key, mode=m) as srv:
+                run_data, out_path, rep = execute_verify(
+                    base_url=srv.base_url,
+                    api_key=secret_key,
+                    model=DEFAULT_MODEL,
+                    tier=t,
+                    protocols_arg="auto",
+                    concurrency=6,
+                    ttft_samples=2,
+                    cache_wait=0.15,
+                    stress_concurrency="1,4" if t == "all" else None,
+                    stress_requests=4,
+                    token_scale=0.05,
+                    arxivmath_score=64.5 if m == "passing" else 55.0,
+                    node_label=args.node_label,
+                    out_dir=sub_out,
+                    generate_pdf=not args.no_pdf,
+                    quiet=args.quiet,
+                )
+
+            # Verify zero secret leaks across ALL generated files
+            for fn in ("events.jsonl", "run.json", "report.md", "report.html"):
+                fp = out_path / fn
+                text = fp.read_text(encoding="utf-8")
+                leaks = verify_no_secret_leak(text, [secret_key])
+                assert not leaks, f"SECRET LEAK DETECTED in {fp}: {leaks}"
+
+            # Verify STRICT REPORT ORDERING: Part 1 (Vendor Baseline) MUST appear BEFORE Part 2 (Our Data)
+            for fn in ("report.md", "report.html"):
+                txt = (out_path / fn).read_text(encoding="utf-8")
+                p1 = txt.find("第一部分：供应商自测基线标准验收")
+                p2 = txt.find("第二部分：我方深度能力、92+ 项缺陷复测与 SLA 压测数据")
+                assert p1 != -1 and p2 != -1 and p1 < p2, f"Report ordering violation in {fn}: p1={p1}, p2={p2}"
+                if t == "baseline":
+                    assert "--all" in txt and "--with-retest92" in txt and "--with-stress" in txt, (
+                        f"Missing extended-module flag hints in baseline {fn}"
+                    )
+
+            ev = run_data["evaluation"]
+            cnt_all = ev["counts_all"]
+            cnt_doc2 = ev["counts_doc2"]
+            print(
+                f"[selftest:{t}:{m}] Verdict={ev['overall_verdict']} | Cases={cnt_all['passed']}/{cnt_all['executed']} "
+                f"| Compat14={ev['compat_14_covered']}/14 | Stress={ev['stress_executed']} "
+                f"| P0={ev['defect_profile']['defect_counts']['P0']} P1={ev['defect_profile']['defect_counts']['P1']} "
+                f"| PDF={rep['pdf_ok']} ({rep['pdf_message']})"
             )
 
-        # Verify zero secret leaks across ALL generated files
-        for fn in ("events.jsonl", "run.json", "report.md", "report.html"):
-            fp = out_path / fn
-            text = fp.read_text(encoding="utf-8")
-            leaks = verify_no_secret_leak(text, [secret_key])
-            assert not leaks, f"SECRET LEAK DETECTED in {fp}: {leaks}"
-
-        # Verify STRICT REPORT ORDERING: Part 1 (Vendor Baseline) MUST appear BEFORE Part 2 (Our Data)
-        for fn in ("report.md", "report.html"):
-            txt = (out_path / fn).read_text(encoding="utf-8")
-            p1 = txt.find("第一部分：供应商自测基线标准验收")
-            p2 = txt.find("第二部分：我方深度能力、92+ 项缺陷复测与 SLA 压测数据")
-            assert p1 != -1 and p2 != -1 and p1 < p2, f"Report ordering violation in {fn}: p1={p1}, p2={p2}"
-
-        ev = run_data["evaluation"]
-        cnt_doc2 = ev["counts_doc2"]
-        print(f"[selftest:{m}] Verdict={ev['overall_verdict']} | Doc2={cnt_doc2['passed']}/{cnt_doc2['executed']} | P0={ev['defect_profile']['defect_counts']['P0']} P1={ev['defect_profile']['defect_counts']['P1']} | PDF={rep['pdf_ok']} ({rep['pdf_message']})")
-
-        if m == "passing":
-            if ev["overall_verdict"] != "PASS" or cnt_doc2["passed"] != 92 or cnt_doc2["failed"] != 0:
-                print(f"[selftest:passing] FAILED assertion: expected PASS & 92/92, got {ev['overall_verdict']} & {cnt_doc2}", file=sys.stderr)
-                all_ok = False
-        elif m == "defect":
-            if ev["overall_verdict"] != "FAIL" or ev["defect_profile"]["defect_counts"]["P0"] < 2:
-                print(f"[selftest:defect] FAILED assertion: expected FAIL & P0>=2, got {ev['overall_verdict']} & {ev['defect_profile']['defect_counts']}", file=sys.stderr)
-                all_ok = False
+            if t == "baseline":
+                if len(run_data["cases"]) != 44 or ev["retest92_executed"] or ev["stress_executed"]:
+                    print(f"[selftest:baseline:{m}] FAILED suite isolation check", file=sys.stderr)
+                    all_ok = False
+                if ev["compat_14_covered"] != 14:
+                    print(f"[selftest:baseline:{m}] FAILED compat_14 coverage: {ev['compat_14_covered']}/14", file=sys.stderr)
+                    all_ok = False
+                if m == "passing" and (ev["overall_verdict"] != "PASS" or cnt_all["failed"] != 0):
+                    print(f"[selftest:baseline:passing] FAILED assertion: got {ev['overall_verdict']} & {cnt_all}", file=sys.stderr)
+                    all_ok = False
+                if m == "defect" and (ev["overall_verdict"] != "FAIL" or ev["defect_profile"]["defect_counts"]["P0"] < 2):
+                    print(f"[selftest:baseline:defect] FAILED assertion: got {ev['overall_verdict']} & {ev['defect_profile']['defect_counts']}", file=sys.stderr)
+                    all_ok = False
+            else:
+                if len(run_data["cases"]) != 115 or not ev["retest92_executed"] or not ev["stress_executed"]:
+                    print(f"[selftest:all:{m}] FAILED full suite check", file=sys.stderr)
+                    all_ok = False
+                if m == "passing" and (ev["overall_verdict"] != "PASS" or cnt_doc2["passed"] != 92 or cnt_doc2["failed"] != 0):
+                    print(f"[selftest:all:passing] FAILED assertion: expected PASS & 92/92, got {ev['overall_verdict']} & {cnt_doc2}", file=sys.stderr)
+                    all_ok = False
+                if m == "defect" and (ev["overall_verdict"] != "FAIL" or ev["defect_profile"]["defect_counts"]["P0"] < 2):
+                    print(f"[selftest:all:defect] FAILED assertion: expected FAIL & P0>=2, got {ev['overall_verdict']} & {ev['defect_profile']['defect_counts']}", file=sys.stderr)
+                    all_ok = False
 
     print(f"\nSelftest 完成，产物位于: {out_root}")
     return 0 if all_ok else 1
@@ -524,17 +815,46 @@ def _cmd_selftest(args: argparse.Namespace) -> int:
 def _add_common_verify_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--base-url", required=True, help="目标 API Base URL（例如 https://api.vendor.com）")
     p.add_argument("--model", default=DEFAULT_MODEL, help=f"目标模型名（默认 {DEFAULT_MODEL}）")
-    p.add_argument("--tier", choices=["smoke", "baseline", "full", "retest92"], default="full", help="测试档位（默认 full）")
+    p.add_argument(
+        "--tier",
+        choices=["baseline", "all", "full", "compat-only", "perf-only", "retest92", "smoke"],
+        default="baseline",
+        help="验证预设模式（默认 baseline = 仅验证客户文档一基线标准；all/full = 全量验证；compat-only / perf-only / retest92 / smoke）",
+    )
+    p.add_argument(
+        "--all",
+        dest="run_all",
+        action="store_true",
+        default=False,
+        help="快捷全量开关：一键验证所有内容（等价于 --tier all：文档一基线 + 92 项完整复测 + 阶梯并发压测）",
+    )
     p.add_argument("--protocols", default="auto", help="协议列表: auto 或逗号分隔 chat,responses,messages")
     p.add_argument("--chat-path", default=PROTOCOL_PATHS["chat"], help="Chat 协议路径")
     p.add_argument("--responses-path", default=PROTOCOL_PATHS["responses"], help="Responses 协议路径")
     p.add_argument("--messages-path", default=PROTOCOL_PATHS["messages"], help="Messages 协议路径")
     p.add_argument("--concurrency", type=int, default=4, help="功能用例并发数（默认 4）")
+
+    # Composable module switches (override any preset cleanly)
+    g_r92 = p.add_mutually_exclusive_group()
+    g_r92.add_argument("--with-retest92", dest="with_retest92", action="store_true", default=None, help="开启 Doc 2 全部 92 项缺陷复测（覆盖当前预设）")
+    g_r92.add_argument("--no-retest92", dest="with_retest92", action="store_false", help="关闭 Doc 2 全部 92 项缺陷复测（仅保留 Doc 1 核心用例）")
+
+    g_stress = p.add_mutually_exclusive_group()
+    g_stress.add_argument("--with-stress", dest="with_stress", action="store_true", default=None, help="开启阶梯并发 SLA 压测（默认梯度 1,4,8，可配合 --stress-concurrency 自定义）")
+    g_stress.add_argument("--no-stress", dest="with_stress", action="store_false", help="关闭阶梯并发 SLA 压测")
+
+    g_ttft = p.add_mutually_exclusive_group()
+    g_ttft.add_argument("--with-ttft", dest="with_ttft", action="store_true", default=None, help="开启 TTFT/TPOT 冷请求基线测试")
+    g_ttft.add_argument("--no-ttft", dest="with_ttft", action="store_false", help="关闭 TTFT/TPOT 冷请求基线测试")
+
+    g_cache = p.add_mutually_exclusive_group()
+    g_cache.add_argument("--with-cache", dest="with_cache", action="store_true", default=None, help="开启 70k Warm→30s→Probe 缓存验证")
+    g_cache.add_argument("--no-cache", "--skip-cache", dest="with_cache", action="store_false", help="关闭/跳过 70k 缓存验证")
+
     p.add_argument("--ttft-mode", choices=["quick", "full", "skip"], default=None, help="TTFT 模式: quick(16k/64k/100k) | full(全部5档) | skip")
     p.add_argument("--ttft-samples", type=int, default=None, help="每档冷请求样本数（默认 10，smoke 默认 2）")
     p.add_argument("--cache-wait", type=float, default=None, help="缓存 Warm→Probe 等待秒数（默认 30）")
-    p.add_argument("--skip-cache", action="store_true", help="跳过 70k 缓存验证")
-    p.add_argument("--stress-concurrency", default=None, help="阶梯并发压测梯度（如 1,4,8,16）")
+    p.add_argument("--stress-concurrency", default=None, help="阶梯并发压测梯度（如 1,4,8,16；指定非空值将自动开启压测）")
     p.add_argument("--stress-requests", type=int, default=8, help="每档并发请求数（默认 8）")
     p.add_argument("--arxivmath-score", type=float, default=None, help="传入外部实测 arxivmath 分数（原厂基线 64.7959）")
     p.add_argument("--arxivmath-json", default=None, help="从外部评测 JSON 读取 arxivmath 分数")
@@ -549,12 +869,12 @@ def _add_common_verify_args(p: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="kimi_check.py",
-        description="Kimi K3.1 Pro API 供应商自测基线验收、92+ 项缺陷复测与 SLA 压测工具（纯 Python 3.12 标准库）",
+        description="Kimi K3.1 Pro API 供应商自测基线验收、92+ 项缺陷复测与 SLA 压测工具（默认仅验证客户文档一基线标准，支持 --all 全量与组合开关）",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     # remote-run (PRIMARY RECOMMENDED ENTRYPOINT -> executes on knl-pc!)
-    p_rem = sub.add_parser("remote-run", help="同步至 knl-pc 远端执行验证/压测/监控并拉回全套报告（推荐默认入口）")
+    p_rem = sub.add_parser("remote-run", help="同步至 knl-pc 远端执行验证/压测/监控并拉回全套报告（默认 baseline 仅验证文档一基线）")
     _add_common_verify_args(p_rem)
     p_rem.add_argument("--host", default="knl-pc", help="SSH 远端压测主机（默认 knl-pc）")
     p_rem.add_argument("--remote-dir", default="~/work/kimi-api-check", help="远端仓库路径（默认 ~/work/kimi-api-check）")
@@ -583,8 +903,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_rep.set_defaults(func=_cmd_report)
 
     # selftest
-    p_st = sub.add_parser("selftest", help="启动内置 Mock Kimi K3.1 Pro 服务端执行端到端自测（支持 passing & defect 双模式）")
-    p_st.add_argument("--mode", choices=["passing", "defect", "both"], default="both", help="自测模式（默认 both）")
+    p_st = sub.add_parser("selftest", help="启动内置 Mock Kimi K3.1 Pro 服务端执行端到端自测（默认覆盖 baseline 与 all 双档、passing 与 defect 双模式）")
+    p_st.add_argument("--mode", choices=["passing", "defect", "both"], default="both", help="Mock 服务端模式（默认 both）")
+    p_st.add_argument("--tier", choices=["both", "baseline", "all", "full"], default="both", help="验证档位（默认 both = 同时测 baseline 默认档与 all 全量档）")
     p_st.add_argument("--out-dir", default=None, help="自测输出目录")
     p_st.add_argument("--node-label", default="knl-pc", help="节点标签")
     p_st.add_argument("--no-pdf", action="store_true", help="跳过 PDF 渲染")

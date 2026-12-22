@@ -721,31 +721,32 @@ def _msg_vision(client: HttpClient, path: str, model: str) -> Tuple[str, str, Op
 
 def build_doc1_extended_cases() -> List[CaseSpec]:
     """Build Doc 1 extended Chat, Responses, and Messages cases beyond the 92 Doc 2 cases."""
-    return [
+    cases = [
         # Chat Extended (Doc 1 mandatory coverage)
-        CaseSpec("EXT-C01", "Doc1 扩展 · Chat · 工具调用多步闭环（回填真实 tool_call_id）", "chat", "tools", "tools", "必过", "doc1_ext", _chat_multistep_tool_loop),
-        CaseSpec("EXT-C02", "Doc1 扩展 · Chat · reasoning_effort 非法枚举应拒绝", "chat", "reasoning-parameters", "reasoning", "必过", "doc1_ext", _chat_reasoning_invalid_enum),
-        CaseSpec("EXT-C03", "Doc1 扩展 · Chat · thinking.type=disabled 探针（仅记录接受/拒绝）", "chat", "reasoning-parameters", "reasoning", "容忍", "doc1_ext", _chat_thinking_disabled_probe),
-        CaseSpec("EXT-C04", "Doc1 扩展 · Chat · 流式 JSON Schema + include_usage", "chat", "structured-output", "structured_output", "必过", "doc1_ext", _chat_stream_json_schema),
-        CaseSpec("EXT-C05", "Doc1 扩展 · Chat · 错模型名错误码校验", "chat", "protocol", "errors", "必过", "doc1_ext", _chat_invalid_model_error),
-        CaseSpec("EXT-C06", "Doc1 扩展 · Chat · 独立 401 非法 Key 鉴权负例", "chat", "safety", "errors", "必过", "doc1_ext", _chat_invalid_auth_401),
-        CaseSpec("EXT-C07", "Doc1 扩展 · Chat · 多轮+连续同角色+Unicode+原样 reasoning_content 回填", "chat", "messages", "history_backfill", "必过", "doc1_ext", _chat_history_reasoning_backfill),
-        CaseSpec("EXT-C08", "Doc1 扩展 · Chat · 输入 Token 成对增量对齐校验", "chat", "protocol", "token_alignment", "必过", "doc1_ext", _chat_input_token_increment),
-        CaseSpec("EXT-C09", "Doc1 扩展 · Chat · 可观测性（请求 ID 位置与 model 回显）", "chat", "protocol", "observability", "必过", "doc1_ext", _chat_observability_check),
-        CaseSpec("EXT-C10", "Doc1 扩展 · Chat · 长输出流式探针（注：不替代 1 小时专项证据）", "chat", "workflow", "long_task", "容忍", "doc1_ext", _chat_long_task_probe),
+        CaseSpec("EXT-C01", "Doc1 扩展 · Chat · 工具调用多步闭环（回填真实 tool_call_id）", "chat", "tools", "tools", "必过", "doc1_ext", _chat_multistep_tool_loop, doc1_core=True),
+        CaseSpec("EXT-C02", "Doc1 扩展 · Chat · reasoning_effort 非法枚举应拒绝", "chat", "reasoning-parameters", "reasoning", "必过", "doc1_ext", _chat_reasoning_invalid_enum, doc1_core=True),
+        CaseSpec("EXT-C03", "Doc1 扩展 · Chat · thinking.type=disabled 探针（仅记录接受/拒绝）", "chat", "reasoning-parameters", "reasoning", "容忍", "doc1_ext", _chat_thinking_disabled_probe, doc1_core=True),
+        CaseSpec("EXT-C04", "Doc1 扩展 · Chat · 流式 JSON Schema + include_usage", "chat", "structured-output", "structured_output", "必过", "doc1_ext", _chat_stream_json_schema, doc1_core=True),
+        CaseSpec("EXT-C05", "Doc1 扩展 · Chat · 错模型名错误码校验", "chat", "protocol", "errors", "必过", "doc1_ext", _chat_invalid_model_error, doc1_core=True),
+        CaseSpec("EXT-C06", "Doc1 扩展 · Chat · 独立 401 非法 Key 鉴权负例", "chat", "safety", "errors", "必过", "doc1_ext", _chat_invalid_auth_401, doc1_core=True),
+        CaseSpec("EXT-C07", "Doc1 扩展 · Chat · 多轮+连续同角色+Unicode+原样 reasoning_content 回填", "chat", "messages", "history_backfill", "必过", "doc1_ext", _chat_history_reasoning_backfill, doc1_core=True),
+        CaseSpec("EXT-C08", "Doc1 扩展 · Chat · 输入 Token 成对增量对齐校验", "chat", "protocol", "token_alignment", "必过", "doc1_ext", _chat_input_token_increment, doc1_core=True),
+        CaseSpec("EXT-C09", "Doc1 扩展 · Chat · 可观测性（请求 ID 位置与 model 回显）", "chat", "protocol", "observability", "必过", "doc1_ext", _chat_observability_check, doc1_core=True),
+        CaseSpec("EXT-C10", "Doc1 扩展 · Chat · 长输出流式探针（注：不替代 1 小时专项证据）", "chat", "workflow", "long_task", "容忍", "doc1_ext", _chat_long_task_probe, doc1_core=True),
         # Responses Protocol Cases
-        CaseSpec("EXT-R01", "Doc1 协议 · Responses · 非流式 output[] 与 usage 校验", "responses", "protocol", "protocols", "必过", "doc1_ext", _resp_non_stream),
-        CaseSpec("EXT-R02", "Doc1 协议 · Responses · 流式事件状态机完整性", "responses", "protocol", "streaming", "必过", "doc1_ext", _resp_stream),
-        CaseSpec("EXT-R03", "Doc1 协议 · Responses · reasoning.effort (low/high/max/非法)", "responses", "reasoning-parameters", "reasoning", "必过", "doc1_ext", _resp_reasoning_effort),
-        CaseSpec("EXT-R04", "Doc1 协议 · Responses · text.format.type=json_schema", "responses", "structured-output", "structured_output", "必过", "doc1_ext", _resp_json_schema),
-        CaseSpec("EXT-R05", "Doc1 协议 · Responses · text.format.type=json_object 已知差异探针", "responses", "structured-output", "structured_output", "容忍", "doc1_ext", _resp_json_object_known_diff),
-        CaseSpec("EXT-R06", "Doc1 协议 · Responses · function_call 多步闭环", "responses", "tools", "tools", "必过", "doc1_ext", _resp_tool_loop),
-        CaseSpec("EXT-R07", "Doc1 协议 · Responses · 视觉 input_image base64 语义校验", "responses", "multimodal", "multimodal", "必过", "doc1_ext", _resp_vision),
+        CaseSpec("EXT-R01", "Doc1 协议 · Responses · 非流式 output[] 与 usage 校验", "responses", "protocol", "protocols", "必过", "doc1_ext", _resp_non_stream, doc1_core=True),
+        CaseSpec("EXT-R02", "Doc1 协议 · Responses · 流式事件状态机完整性", "responses", "protocol", "streaming", "必过", "doc1_ext", _resp_stream, doc1_core=True),
+        CaseSpec("EXT-R03", "Doc1 协议 · Responses · reasoning.effort (low/high/max/非法)", "responses", "reasoning-parameters", "reasoning", "必过", "doc1_ext", _resp_reasoning_effort, doc1_core=True),
+        CaseSpec("EXT-R04", "Doc1 协议 · Responses · text.format.type=json_schema", "responses", "structured-output", "structured_output", "必过", "doc1_ext", _resp_json_schema, doc1_core=True),
+        CaseSpec("EXT-R05", "Doc1 协议 · Responses · text.format.type=json_object 已知差异探针", "responses", "structured-output", "structured_output", "容忍", "doc1_ext", _resp_json_object_known_diff, doc1_core=True),
+        CaseSpec("EXT-R06", "Doc1 协议 · Responses · function_call 多步闭环", "responses", "tools", "tools", "必过", "doc1_ext", _resp_tool_loop, doc1_core=True),
+        CaseSpec("EXT-R07", "Doc1 协议 · Responses · 视觉 input_image base64 语义校验", "responses", "multimodal", "multimodal", "必过", "doc1_ext", _resp_vision, doc1_core=True),
         # Messages Protocol Cases
-        CaseSpec("EXT-M01", "Doc1 协议 · Messages · 非流式 content[] 与三项输入 usage 计量", "messages", "protocol", "usage_cache", "必过", "doc1_ext", _msg_non_stream_and_usage),
-        CaseSpec("EXT-M02", "Doc1 协议 · Messages · 流式事件状态机完整性", "messages", "protocol", "streaming", "必过", "doc1_ext", _msg_stream),
-        CaseSpec("EXT-M03", "Doc1 协议 · Messages · output_config.effort 与 thinking+signature 回填", "messages", "messages", "history_backfill", "必过", "doc1_ext", _msg_effort_and_thinking_backfill),
-        CaseSpec("EXT-M04", "Doc1 协议 · Messages · stop_sequences 与 output_config.format.type=json_schema", "messages", "structured-output", "structured_output", "必过", "doc1_ext", _msg_stop_sequences_and_schema),
-        CaseSpec("EXT-M05", "Doc1 协议 · Messages · tool_use + tool_result 多步闭环", "messages", "tools", "tools", "必过", "doc1_ext", _msg_tool_loop),
-        CaseSpec("EXT-M06", "Doc1 协议 · Messages · 视觉 image source base64 语义校验", "messages", "multimodal", "multimodal", "必过", "doc1_ext", _msg_vision),
+        CaseSpec("EXT-M01", "Doc1 协议 · Messages · 非流式 content[] 与三项输入 usage 计量", "messages", "protocol", "usage_cache", "必过", "doc1_ext", _msg_non_stream_and_usage, doc1_core=True),
+        CaseSpec("EXT-M02", "Doc1 协议 · Messages · 流式事件状态机完整性", "messages", "protocol", "streaming", "必过", "doc1_ext", _msg_stream, doc1_core=True),
+        CaseSpec("EXT-M03", "Doc1 协议 · Messages · output_config.effort 与 thinking+signature 回填", "messages", "messages", "history_backfill", "必过", "doc1_ext", _msg_effort_and_thinking_backfill, doc1_core=True),
+        CaseSpec("EXT-M04", "Doc1 协议 · Messages · stop_sequences 与 output_config.format.type=json_schema", "messages", "structured-output", "structured_output", "必过", "doc1_ext", _msg_stop_sequences_and_schema, doc1_core=True),
+        CaseSpec("EXT-M05", "Doc1 协议 · Messages · tool_use + tool_result 多步闭环", "messages", "tools", "tools", "必过", "doc1_ext", _msg_tool_loop, doc1_core=True),
+        CaseSpec("EXT-M06", "Doc1 协议 · Messages · 视觉 image source base64 语义校验", "messages", "multimodal", "multimodal", "必过", "doc1_ext", _msg_vision, doc1_core=True),
     ]
+    return cases

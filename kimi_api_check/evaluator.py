@@ -250,7 +250,15 @@ def build_defect_and_boundary_profile(
 
     # Check permanent thinking
     thinking_case = next((c for c in cases if c.get("case_id") == "D2-18"), None)
-    thinking_verified = bool(thinking_case and thinking_case.get("status") == "passed")
+    if thinking_case is None:
+        thinking_status = "not_run"
+        thinking_verified = False
+    elif thinking_case.get("status") == "passed":
+        thinking_status = "verified"
+        thinking_verified = True
+    else:
+        thinking_status = "failed"
+        thinking_verified = False
 
     # Classify defects into P0 / P1 / P2
     defects: List[Dict[str, Any]] = []
@@ -371,6 +379,7 @@ def build_defect_and_boundary_profile(
         "observed_model_echoes": dict(echoes),
         "model_echo_consistent": len(mismatched_echoes) == 0 and len(echoes) > 0,
         "permanent_thinking_verified": thinking_verified,
+        "permanent_thinking_status": thinking_status,
         "silent_param_ignore_count": len(silent_ignores),
         "cache_authenticity": (
             "已验证有效"
@@ -403,6 +412,42 @@ def evaluate_run(run_data: Dict[str, Any]) -> Dict[str, Any]:
     # Counts separated strictly (never conflate suite definition count with executed/passed)
     doc2_cases = [c for c in cases if c.get("source") == "doc2"]
     ext_cases = [c for c in cases if c.get("source") != "doc2"]
+    doc1_core_cases = [c for c in cases if c.get("doc1_core")] or list(cases)
+
+    plan = (run_data.get("meta") or {}).get("execution_plan") or {}
+    plan_mods = plan.get("modules") or {}
+    if "retest92" in plan_mods:
+        retest92_executed = bool(plan_mods["retest92"])
+    else:
+        retest92_executed = len(doc2_cases) >= 92
+    stress_executed = bool(stress_res.get("executed"))
+    yuanji_executed = bool((run_data.get("yuanji_benchmark") or {}).get("available"))
+
+    disabled_extended_modules: List[Dict[str, str]] = []
+    if not retest92_executed:
+        disabled_extended_modules.append(
+            {
+                "key": "retest92",
+                "name": "Doc 2 完整 92 项缺陷复测",
+                "enable_flag": "--with-retest92 或 --all",
+            }
+        )
+    if not stress_executed:
+        disabled_extended_modules.append(
+            {
+                "key": "stress",
+                "name": "阶梯并发 SLA 压测",
+                "enable_flag": "--with-stress（默认 c=1,4,8）或 --all",
+            }
+        )
+    if not yuanji_executed:
+        disabled_extended_modules.append(
+            {
+                "key": "yuanji",
+                "name": "yuanji-sla-benchmark 联合压测",
+                "enable_flag": "--yuanji-run 或 --yuanji-summary <path>",
+            }
+        )
 
     def _counts(lst: List[Dict[str, Any]]) -> Dict[str, int]:
         return {
@@ -419,18 +464,23 @@ def evaluate_run(run_data: Dict[str, Any]) -> Dict[str, Any]:
     checklist_any_fail = any(x["status"] in ("FAIL", "BLOCKED") for x in checklist)
     p0_count = profile["defect_counts"]["P0"]
 
+    # Optional Part 2 extended modules being disabled NEVER fail overall_verdict!
     if checklist_all_pass and p0_count == 0 and arxiv["status"] == "PASS":
         overall_verdict = "PASS"
-        overall_label = "准出通过（基线与扩展核验全达标）"
+        overall_label = (
+            "准出通过（文档一基线全达标）"
+            if (not retest92_executed and not stress_executed)
+            else "准出通过（基线与扩展核验全达标）"
+        )
     elif checklist_all_pass and p0_count == 0 and arxiv["status"] == "NOT_RUN":
         overall_verdict = "CONDITIONAL_PASS"
-        overall_label = "条件通过（4项自测关口全过；缺 arxivmath 效果分证据）"
+        overall_label = "条件通过（4 项文档一自测关口全过；缺 arxivmath 效果分证据）"
     elif checklist_any_fail or p0_count > 0:
         overall_verdict = "FAIL"
         overall_label = f"不通过（存在 {p0_count} 项 P0 阻断缺陷或基线关口未达标）"
     else:
         overall_verdict = "INCOMPLETE"
-        overall_label = "证据不完整（存在未执行关口，按规范不计入通过）"
+        overall_label = "证据不完整（存在未执行基线关口，按规范不计入通过）"
 
     # Collect request ID locations map across all cases
     req_id_locs = Counter()
@@ -438,15 +488,23 @@ def evaluate_run(run_data: Dict[str, Any]) -> Dict[str, Any]:
         for rid in c.get("request_ids") or []:
             req_id_locs[rid.get("location", "unknown")] += 1
 
+    compat_14_covered = sum(1 for g in compat_14 if g["executed"] > 0)
+
     return {
         "overall_verdict": overall_verdict,
         "overall_label": overall_label,
         "checklist_4": checklist,
         "compat_14": compat_14,
+        "compat_14_covered": compat_14_covered,
         "arxivmath": arxiv,
         "counts_all": _counts(cases),
+        "counts_doc1_core": _counts(doc1_core_cases),
         "counts_doc2": _counts(doc2_cases),
         "counts_ext": _counts(ext_cases),
+        "retest92_executed": retest92_executed,
+        "stress_executed": stress_executed,
+        "yuanji_executed": yuanji_executed,
+        "disabled_extended_modules": disabled_extended_modules,
         "dimensions_doc2": doc2_dims,
         "dimensions_all": all_dims,
         "defect_profile": profile,

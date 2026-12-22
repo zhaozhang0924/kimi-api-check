@@ -21,8 +21,42 @@ class CaseSpec:
     level: str  # 必过 | 容忍
     source: str  # doc2 | doc1_ext
     runner: Callable[[HttpClient, str, str], Tuple[str, str, Optional[ApiResponse], Dict[str, Any]]]
+    doc1_core: bool = False  # True = part of Doc 1 focused baseline compatibility suite
     # runner returns (status, diagnosis, last_response, extra_meta)
     # status in: passed | failed | observed | skipped | blocked
+
+
+# Curated 21 Chat cases from Doc 2 that (together with the 23 Doc 1 extended/multi-protocol cases = 44 total)
+# cover ALL 14 Doc 1 Section 2 compatibility requirements without dragging in all 92 granular Doc 2 cases.
+DOC1_CORE_DOC2_IDS = frozenset({
+    "D2-04",  # sampling_budget: frequency_penalty=0.1 reject
+    "D2-09",  # sampling_budget: max_completion_tokens=1048576
+    "D2-13",  # boundaries: empty messages reject
+    "D2-15",  # structured_output: Chat json_object
+    "D2-17",  # streaming: Chat SSE stream completeness
+    "D2-18",  # reasoning: default always-on thinking (reasoning_content + text)
+    "D2-21",  # tools: tool_choice=none
+    "D2-24",  # usage_cache: Chat stream usage (include_usage=true)
+    "D2-25",  # sampling_budget: n=2 reject
+    "D2-27",  # tools: named function tool_choice reject (400)
+    "D2-33",  # sampling_budget: presence_penalty=0.1 reject
+    "D2-36",  # reasoning: reasoning_effort=high
+    "D2-46",  # sampling_budget: temperature=1.01 reject
+    "D2-55",  # boundaries: top_logprobs without logprobs reject
+    "D2-57",  # sampling_budget: top_p=0.96 reject
+    "D2-59",  # multimodal: base64 PNG visual semantics
+    "D2-61",  # multimodal: base64 MP4 video visual semantics
+    "D2-69",  # sampling_budget: temperature=1.0 official fixed value accept
+    "D2-74",  # sampling_budget: runtime stop truncation
+    "D2-77",  # protocols: explicit stream=false
+    "D2-85",  # multimodal: public URL reject
+})
+
+# 18-case Doc 1 smoke subset (strict subset of Doc 1 core cases)
+SMOKE_CASE_IDS = frozenset({
+    "D2-15", "D2-17", "D2-18", "D2-24", "D2-27", "D2-46", "D2-59", "D2-69", "D2-74", "D2-77", "D2-85",
+    "EXT-C01", "EXT-C04", "EXT-C05", "EXT-C06", "EXT-C09", "EXT-R01", "EXT-M01",
+})
 
 
 WEATHER_TOOL: Dict[str, Any] = {
@@ -1247,4 +1281,7 @@ def build_doc2_cases() -> List[CaseSpec]:
     ]
 
     assert len(cases) == 92, f"Expected exactly 92 Doc 2 cases, got {len(cases)}"
+    for c in cases:
+        if c.case_id in DOC1_CORE_DOC2_IDS:
+            c.doc1_core = True
     return cases

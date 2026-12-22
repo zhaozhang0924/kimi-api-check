@@ -342,6 +342,11 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     profile = ev.get("defect_profile") or {}
     cnt_all = ev.get("counts_all") or {}
     cnt_doc2 = ev.get("counts_doc2") or {}
+    plan = meta.get("execution_plan") or {}
+    retest92_executed = bool(ev.get("retest92_executed", len([c for c in cases if c.get("source") == "doc2"]) >= 92))
+    disabled_ext = ev.get("disabled_extended_modules") or []
+    mode_label = plan.get("preset_label") or meta.get("tier") or "baseline"
+    est_tok = plan.get("estimated_tokens_label")
 
     md: List[str] = []
     md.append(f"# Kimi K3.1 Pro API 综合验收与缺陷复测报告")
@@ -349,12 +354,15 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     md.append("## 0. 执行总览（Executive Summary）")
     md.append("")
     md.append(f"- **总体准出结论**：`{ev.get('overall_verdict')}` — {ev.get('overall_label')}")
+    md.append(f"- **验证模式 / 档位**：`{meta.get('tier')}`（{mode_label}）" + (f" · 预估 Token：`{est_tok}`" if est_tok else ""))
     md.append(f"- **测试对象（脱敏 Base URL）**：`{meta.get('base_url_masked')}`")
     md.append(f"- **请求模型 / 实际回显版本**：`{meta.get('model')}` / `{profile.get('observed_model_echoes')}`")
-    md.append(f"- **测试档位 / 采集时间**：`{meta.get('tier')}` / `{meta.get('started_at')}` ~ `{meta.get('finished_at')}`")
-    md.append(f"- **执行与监控节点**：`{meta.get('node_label', 'knl-pc')}`（压测机瓶颈判定：`{'存在瓶颈' if monitor.get('client_bottleneck_detected') else '无瓶颈'}`）")
+    md.append(f"- **采集时间 / 执行节点**：`{meta.get('started_at')}` ~ `{meta.get('finished_at')}` · `{meta.get('node_label', 'knl-pc')}`（压测机瓶颈判定：`{'存在瓶颈' if monitor.get('client_bottleneck_detected') else '无瓶颈'}`）")
     md.append(f"- **三协议探活状态**：Chat=`{(protocols.get('chat') or {}).get('status')}` (`{(protocols.get('chat') or {}).get('path')}`), Responses=`{(protocols.get('responses') or {}).get('status')}` (`{(protocols.get('responses') or {}).get('path')}`), Messages=`{(protocols.get('messages') or {}).get('status')}` (`{(protocols.get('messages') or {}).get('path')}`)")
-    md.append(f"- **全量用例汇总**：已执行 `{cnt_all.get('executed', 0)}` / 定义 `{cnt_all.get('defined', 0)}`（通过 `{cnt_all.get('passed', 0)}` · 失败 `{cnt_all.get('failed', 0)}` · 观察 `{cnt_all.get('observed', 0)}` · 跳过 `{cnt_all.get('skipped', 0)}` · 阻塞 `{cnt_all.get('blocked', 0)}`）；其中 Doc 2 92 项复测通过 `{cnt_doc2.get('passed', 0)}/{cnt_doc2.get('executed', 0)}`。")
+    if retest92_executed:
+        md.append(f"- **全量用例汇总**：已执行 `{cnt_all.get('executed', 0)}` / 定义 `{cnt_all.get('defined', 0)}`（通过 `{cnt_all.get('passed', 0)}` · 失败 `{cnt_all.get('failed', 0)}` · 观察 `{cnt_all.get('observed', 0)}` · 跳过 `{cnt_all.get('skipped', 0)}` · 阻塞 `{cnt_all.get('blocked', 0)}`）；其中 Doc 2 92 项复测通过 `{cnt_doc2.get('passed', 0)}/{cnt_doc2.get('executed', 0)}`。")
+    else:
+        md.append(f"- **文档一核心用例汇总**：已执行 `{cnt_all.get('executed', 0)}` / 定义 `{cnt_all.get('defined', 0)}`（通过 `{cnt_all.get('passed', 0)}` · 失败 `{cnt_all.get('failed', 0)}` · 观察 `{cnt_all.get('observed', 0)}` · 跳过 `{cnt_all.get('skipped', 0)}` · 阻塞 `{cnt_all.get('blocked', 0)}`），覆盖 Doc 1 兼容性 `{ev.get('compat_14_covered', 0)}/14` 项（未开启 92 项扩展复测，可通过 `--with-retest92` 或 `--all` 开启）。")
     md.append("")
 
     # === PART 1: VENDOR BASELINE (TOP / 置顶) ===
@@ -433,6 +441,12 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     md.append("---")
     md.append("## 第二部分：我方深度能力、92+ 项缺陷复测与 SLA 压测数据（我方扩展数据）")
     md.append("")
+    if disabled_ext:
+        md.append("> **扩展模块开关说明**：当前验证模式为 `" + str(meta.get("tier", "baseline")) + "`，以下我方可选扩展模块本次**未开启**（不影响文档一基线验收结论）：")
+        for m in disabled_ext:
+            md.append(f"> - **{m['name']}**（未开启）→ 开启参数：`{m['enable_flag']}`")
+        md.append("> - 如需一键验证全部内容（文档一基线 + 92 项复测 + 阶梯并发压测），请追加 `--all`（或 `--tier full`）。")
+        md.append("")
     md.append("### 2.1 整体性能、KPI、并发利用率与屋顶分析")
     md.append("")
     if stress_res.get("executed"):
@@ -449,7 +463,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
                 f"{(str(lv['cache_hit_pct']) + '%') if lv.get('cache_hit_pct') is not None else '—'} |"
             )
     else:
-        md.append("> 未执行阶梯并发压测。")
+        md.append("> 本次运行未开启阶梯并发 SLA 压测（可通过 `--with-stress` / `--stress-concurrency 1,4,8` 或 `--all` 开启）。")
     md.append("")
 
     if yuanji.get("available"):
@@ -468,26 +482,36 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
             )
         md.append("")
 
-    md.append("### 2.2 92+ 项全维度缺陷复测报告")
+    if retest92_executed:
+        md.append("### 2.2 92+ 项全维度缺陷复测报告")
+        md.append("")
+        md.append(f"- **Doc 2 92 项核心套件**：通过 `{cnt_doc2.get('passed', 0)}` · 失败 `{cnt_doc2.get('failed', 0)}` · 观察 `{cnt_doc2.get('observed', 0)}` · 跳过 `{cnt_doc2.get('skipped', 0)}` · 阻塞 `{cnt_doc2.get('blocked', 0)}`")
+        md.append(f"- **11 维度兼容性统计**：" + " | ".join(f"{d['label']}: {d['pass_rate_pct']}%" for d in (ev.get("dimensions_doc2") or [])))
+    else:
+        md.append("### 2.2 已执行 Doc 1 核心兼容性用例明细（92 项扩展复测未开启）")
+        md.append("")
+        md.append(f"> 本次运行未开启 Doc 2 完整 92 项缺陷复测（可通过 `--with-retest92` 或 `--all` 开启）；下方展示本次实际执行的 **{len(cases)} 项** Doc 1 核心兼容性用例明细。")
     md.append("")
-    md.append(f"- **Doc 2 92 项核心套件**：通过 `{cnt_doc2.get('passed', 0)}` · 失败 `{cnt_doc2.get('failed', 0)}` · 观察 `{cnt_doc2.get('observed', 0)}` · 跳过 `{cnt_doc2.get('skipped', 0)}` · 阻塞 `{cnt_doc2.get('blocked', 0)}`")
-    md.append(f"- **11 维度兼容性统计**：" + " | ".join(f"{d['label']}: {d['pass_rate_pct']}%" for d in (ev.get("dimensions_doc2") or [])))
-    md.append("")
-    md.append("| ID | 用例名称 | 协议 | 维度 | 等级 | 结果 | HTTP | E2E | TTFT | TPOT | 输出 Tok | 诊断备注 |")
-    md.append("|---|---|---|---|---|:---:|---:|---:|---:|---:|---:|---|")
-    for c in cases:
-        md.append(
-            f"| {c['case_id']} | {c['name']} | {c['protocol']} | {c['dimension']} | {c['level']} | **{c['status']}** | "
-            f"{c.get('http_status') or '—'} | {_fmt_ms(c.get('e2e_ms'))} | {_fmt_ms(c.get('ttft_ms'))} | "
-            f"{_fmt_ms(c.get('tpot_ms'))} | {c.get('output_tokens') if c.get('output_tokens') is not None else '—'} | "
-            f"{str(c.get('diagnosis') or '').replace('|', '/')} |"
-        )
+    if cases:
+        md.append("| ID | 用例名称 | 协议 | 维度 | 等级 | 结果 | HTTP | E2E | TTFT | TPOT | 输出 Tok | 诊断备注 |")
+        md.append("|---|---|---|---|---|:---:|---:|---:|---:|---:|---:|---|")
+        for c in cases:
+            md.append(
+                f"| {c['case_id']} | {c['name']} | {c['protocol']} | {c['dimension']} | {c['level']} | **{c['status']}** | "
+                f"{c.get('http_status') or '—'} | {_fmt_ms(c.get('e2e_ms'))} | {_fmt_ms(c.get('ttft_ms'))} | "
+                f"{_fmt_ms(c.get('tpot_ms'))} | {c.get('output_tokens') if c.get('output_tokens') is not None else '—'} | "
+                f"{str(c.get('diagnosis') or '').replace('|', '/')} |"
+            )
+    else:
+        md.append("> 本次模式未执行功能兼容性用例（仅性能/缓存模式，可使用 `--tier baseline` / `--tier compat-only` / `--all` 开启）。")
     md.append("")
 
     md.append("### 2.3 模型能力边界与版本缺陷画像")
     md.append("")
     dc = profile.get("defect_counts") or {}
-    md.append(f"- **防降配与真实性核验**：Model 回显一致=`{profile.get('model_echo_consistent')}` | 常驻思考验证=`{profile.get('permanent_thinking_verified')}` | 疑似静默忽略固定参数=`{profile.get('silent_param_ignore_count')}` 项 | 缓存真实性=`{profile.get('cache_authenticity')}`")
+    think_st = profile.get("permanent_thinking_status") or ("verified" if profile.get("permanent_thinking_verified") else "failed")
+    think_lbl = {"verified": "已验证", "not_run": "未执行", "failed": "未通过"}.get(think_st, think_st)
+    md.append(f"- **防降配与真实性核验**：Model 回显一致=`{profile.get('model_echo_consistent')}` | 常驻思考验证=`{think_lbl}` | 疑似静默忽略固定参数=`{profile.get('silent_param_ignore_count')}` 项 | 缓存真实性=`{profile.get('cache_authenticity')}`")
     md.append(f"- **缺陷分级统计**：P0 阻断 `{dc.get('P0', 0)}` · P1 缺陷 `{dc.get('P1', 0)}` · P2 观察 `{dc.get('P2', 0)}`")
     md.append("")
     if profile.get("defects"):
@@ -540,11 +564,19 @@ def render_html(run_data: Dict[str, Any]) -> str:
     cnt_all = ev.get("counts_all") or {}
     cnt_doc2 = ev.get("counts_doc2") or {}
     dc = profile.get("defect_counts") or {}
+    plan = meta.get("execution_plan") or {}
+    retest92_executed = bool(ev.get("retest92_executed", len([c for c in cases if c.get("source") == "doc2"]) >= 92))
+    disabled_ext = ev.get("disabled_extended_modules") or []
+    mode_label = plan.get("preset_label") or meta.get("tier") or "baseline"
+    est_tok = plan.get("estimated_tokens_label") or ""
+    think_st = profile.get("permanent_thinking_status") or ("verified" if profile.get("permanent_thinking_verified") else "failed")
+    think_lbl = {"verified": "已验证", "not_run": "未执行", "failed": "未通过"}.get(think_st, think_st)
 
-    # 92-tile status grid (Doc 2 visual signature!)
+    # Status tiles: 92-tile Doc 2 grid when retest92 is enabled; otherwise executed Doc 1 core tiles
     doc2_cases = [c for c in cases if c.get("source") == "doc2"]
+    tile_source = doc2_cases if retest92_executed else cases
     tile_html_list = []
-    for c in doc2_cases:
+    for c in tile_source:
         st = c.get("status", "skipped")
         cls = {
             "passed": "tile-pass",
@@ -769,6 +801,12 @@ def render_html(run_data: Dict[str, Any]) -> str:
   .tile-block {{ background: #7c3aed; }}
   .tile-skip {{ background: #cbd5e1; }}
   .empty-chart {{ padding: 20px; text-align: center; color: var(--muted); background: #f9fafb; border-radius: 8px; }}
+  .info-callout {{
+    background: #f0f9ff; border: 1px solid #bae6fd; border-left: 4px solid #0284c7;
+    border-radius: 8px; padding: 12px 15px; margin-bottom: 14px; font-size: 12px; color: #0c4a6e;
+  }}
+  .info-callout ul {{ margin: 6px 0 0 18px; padding: 0; }}
+  .info-callout li {{ margin: 2px 0; }}
   @page {{ margin: 10mm; }}
   @media print {{
     body {{ background: #ffffff; padding: 10px; font-size: 11.5px; }}
@@ -800,14 +838,14 @@ def render_html(run_data: Dict[str, Any]) -> str:
         <div class="kpi-sub">供应商自测强制关口</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">Doc 2 92 项复测通过</div>
-        <div class="kpi-val">{cnt_doc2.get('passed', 0)} / {cnt_doc2.get('executed', 0)}</div>
-        <div class="kpi-sub">失败 {cnt_doc2.get('failed', 0)} · 观察 {cnt_doc2.get('observed', 0)} · 阻塞 {cnt_doc2.get('blocked', 0)}</div>
+        <div class="kpi-label">{'Doc 2 92 项复测通过' if retest92_executed else 'Doc 1 核心兼容性通过'}</div>
+        <div class="kpi-val">{cnt_doc2.get('passed', 0) if retest92_executed else cnt_all.get('passed', 0)} / {cnt_doc2.get('executed', 0) if retest92_executed else cnt_all.get('executed', 0)}</div>
+        <div class="kpi-sub">{f"失败 {cnt_doc2.get('failed', 0)} · 观察 {cnt_doc2.get('observed', 0)} · 阻塞 {cnt_doc2.get('blocked', 0)}" if retest92_executed else f"失败 {cnt_all.get('failed', 0)} · 观察 {cnt_all.get('observed', 0)} · 92项未开启"}</div>
       </div>
       <div class="kpi-box">
-        <div class="kpi-label">全量用例（含多协议扩展）</div>
-        <div class="kpi-val">{cnt_all.get('passed', 0)} / {cnt_all.get('executed', 0)}</div>
-        <div class="kpi-sub">定义 {cnt_all.get('defined', 0)} · 跳过 {cnt_all.get('skipped', 0)}</div>
+        <div class="kpi-label">{'全量用例（含多协议扩展）' if retest92_executed else 'Doc 1 14 项兼容性覆盖'}</div>
+        <div class="kpi-val">{f"{cnt_all.get('passed', 0)} / {cnt_all.get('executed', 0)}" if retest92_executed else f"{ev.get('compat_14_covered', 0)} / 14"}</div>
+        <div class="kpi-sub">{f"定义 {cnt_all.get('defined', 0)} · 跳过 {cnt_all.get('skipped', 0)}" if retest92_executed else f"模式：{_esc(meta.get('tier', 'baseline'))}（--all 可开全量）"}</div>
       </div>
       <div class="kpi-box">
         <div class="kpi-label">分级缺陷 (P0 / P1 / P2)</div>
@@ -816,10 +854,10 @@ def render_html(run_data: Dict[str, Any]) -> str:
       </div>
     </div>
     <div class="meta-grid">
+      <div class="meta-item"><span class="k">验证模式：</span><span class="mono">{_esc(meta.get('tier', 'baseline'))}</span>（{_esc(mode_label)}）{f" · 预估 <span class='mono'>{_esc(est_tok)}</span>" if est_tok else ""}</div>
       <div class="meta-item"><span class="k">脱敏 Base URL：</span><span class="mono">{_esc(meta.get('base_url_masked'))}</span></div>
       <div class="meta-item"><span class="k">请求模型 / 回显版本：</span><span class="mono">{_esc(meta.get('model'))}</span> / <span class="mono">{_esc(profile.get('observed_model_echoes'))}</span></div>
-      <div class="meta-item"><span class="k">Chat 协议：</span><span class="mono">{_esc((protocols.get('chat') or {}).get('path'))}</span> {_badge_html((protocols.get('chat') or {}).get('status', ''))}</div>
-      <div class="meta-item"><span class="k">Responses / Messages：</span>Responses {_badge_html((protocols.get('responses') or {}).get('status', ''))} · Messages {_badge_html((protocols.get('messages') or {}).get('status', ''))}</div>
+      <div class="meta-item"><span class="k">三协议状态：</span>Chat {_badge_html((protocols.get('chat') or {}).get('status', ''))} · Responses {_badge_html((protocols.get('responses') or {}).get('status', ''))} · Messages {_badge_html((protocols.get('messages') or {}).get('status', ''))}</div>
     </div>
   </div>
 
@@ -902,8 +940,17 @@ def render_html(run_data: Dict[str, Any]) -> str:
   <!-- ===================================================================== -->
   <div class="part-banner part2">
     <h2>第二部分：我方深度能力、92+ 项缺陷复测与 SLA 压测数据（我方扩展数据）</h2>
-    <p>覆盖整体性能 KPI、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点、yuanji-sla-benchmark 融合压测、92+ 项全维度缺陷复测明细、模型边界与版本缺陷画像及 knl-pc 零瓶颈监控证明。</p>
+    <p>{'覆盖整体性能 KPI、阶梯并发 SLA 有效利用率（Goodput）与屋顶拐点、yuanji-sla-benchmark 融合压测、92+ 项全维度缺陷复测明细、模型边界与版本缺陷画像及 knl-pc 零瓶颈监控证明。' if retest92_executed else '展示本次已执行的文档一核心兼容性用例明细、模型能力边界与版本缺陷画像及 knl-pc 零瓶颈监控证明；可选扩展模块（92 项复测 / 阶梯并发压测 / yuanji-sla-benchmark）按开关按需启用。'}</p>
   </div>
+
+  {f'''
+  <div class="info-callout">
+    <strong>扩展模块开关说明（当前模式：<code>{_esc(meta.get('tier', 'baseline'))}</code> · 未开启可选模块不会导致文档一基线验收失败）：</strong>
+    <ul>
+      {"".join(f"<li><strong>{_esc(m['name'])}</strong>：本次未开启 → 开启参数：<code>{_esc(m['enable_flag'])}</code></li>" for m in disabled_ext)}
+    </ul>
+    <div style="margin-top:6px;">提示：如需一键验证全部内容（文档一基线 + 92 项完整复测 + 阶梯并发 SLA 压测），请追加 <code>--all</code>（或 <code>--tier full</code>）。</div>
+  </div>''' if disabled_ext else ''}
 
   <div class="card">
     <h3>2.1 整体性能、KPI、并发利用率与屋顶分析</h3>
@@ -913,17 +960,18 @@ def render_html(run_data: Dict[str, Any]) -> str:
       <div class="kpi-box"><div class="kpi-label">峰值 SLA 有效 Goodput</div><div class="kpi-val">{rf.get('peak_sla_goodput_tps', 0)} tok/s</div><div class="kpi-sub">同时满足 TTFT &amp; TPOT 达标线</div></div>
       <div class="kpi-box"><div class="kpi-label">最佳 SLA 并发点</div><div class="kpi-val">c = {rf.get('optimal_concurrency', '—')}</div><div class="kpi-sub">SLA 有效吞吐最高点</div></div>
       <div class="kpi-box"><div class="kpi-label">并发拐点 / 屋顶</div><div class="kpi-val">{f"c = {rf['knee_concurrency']}" if rf.get('knee_concurrency') else '未触顶'}</div><div class="kpi-sub">成功率&lt;99% 或 SLA 利用率&lt;80%</div></div>
-    </div>''' if stress_res.get('executed') else ''}
+    </div>
     {_svg_stress_curve(stress_res)}
     <div style="margin-top:10px;">
       <table class="data-table">
         <thead><tr><th>并发</th><th>请求</th><th>成功率</th><th>429</th><th>5xx</th><th>输出TPS</th><th>总TPS</th><th>RPM</th><th>TTFT avg/P90</th><th>TPOT avg/P90</th><th>SLA利用率</th><th>Goodput</th><th>缓存命中</th></tr></thead>
-        <tbody>{"".join(stress_rows) if stress_rows else '<tr><td colspan="13" style="text-align:center;color:#6b7280;">未执行阶梯并发压测</td></tr>'}</tbody>
+        <tbody>{"".join(stress_rows)}</tbody>
       </table>
-    </div>
+    </div>''' if stress_res.get('executed') else '<div class="empty-chart">本次运行未开启阶梯并发 SLA 压测（默认 baseline 仅验证文档一基线标准）。如需开启，请追加 <code>--with-stress</code>（默认 c=1,4,8）或 <code>--all</code>。</div>'}
     {yuanji_section}
   </div>
 
+  {f'''
   <div class="card">
     <h3>2.2 92+ 项全维度缺陷复测概览（对标报告二）</h3>
     <div class="doc2-split">
@@ -948,13 +996,33 @@ def render_html(run_data: Dict[str, Any]) -> str:
         {_svg_radar_11_dimensions(ev.get('dimensions_doc2') or [])}
       </div>
     </div>
-  </div>
+  </div>''' if retest92_executed else f'''
+  <div class="card">
+    <h3>2.2 已执行 Doc 1 核心兼容性用例概览（92 项扩展复测未开启）</h3>
+    {f"""
+    <div class="kpi-grid" style="grid-template-columns: repeat(4, 1fr);">
+      <div class="kpi-box"><div class="kpi-label">失败用例</div><div class="kpi-val" style="color:#dc2626;">{cnt_all.get('failed', 0)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">阻塞</div><div class="kpi-val" style="color:#7c3aed;">{cnt_all.get('blocked', 0)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">通过用例</div><div class="kpi-val" style="color:#15803d;">{cnt_all.get('passed', 0)}</div></div>
+      <div class="kpi-box"><div class="kpi-label">跳过 / 观察</div><div class="kpi-val">{cnt_all.get('skipped', 0)} / {cnt_all.get('observed', 0)}</div></div>
+    </div>
+    <div class="tile-legend">
+      <span><i style="background:#15803d;"></i>通过</span>
+      <span><i style="background:#d97706;"></i>观察 / 容忍</span>
+      <span><i style="background:#dc2626;"></i>失败</span>
+      <span><i style="background:#7c3aed;"></i>阻塞</span>
+      <span><i style="background:#cbd5e1;"></i>跳过</span>
+    </div>
+    <div class="tile-grid">{tiles_html}</div>
+    <div class="subtitle" style="margin-top:10px;">上方色块对应本次已执行的 {len(cases)} 项 Doc 1 核心兼容性用例（已覆盖 14/14 项文档一要求）。如需执行 Doc 2 完整 92 项缺陷复测与 11 维度雷达图，请追加 <code>--with-retest92</code> 或 <code>--all</code>。</div>
+    """ if cases else '<div class="empty-chart">本次模式未执行功能兼容性用例（可通过 <code>--tier baseline</code> / <code>--tier compat-only</code> / <code>--with-retest92</code> / <code>--all</code> 开启）。</div>'}
+  </div>'''}
 
   <div class="card-breakable">
-    <h3>2.2.1 完整用例明细表（共 {len(cases)} 项：Doc 2 92 项 + Doc 1 扩展与三协议用例）</h3>
+    <h3>{f"2.2.1 完整用例明细表（共 {len(cases)} 项：Doc 2 92 项 + Doc 1 扩展与三协议用例）" if retest92_executed else f"2.2.1 已执行 Doc 1 核心兼容性用例明细表（共 {len(cases)} 项）"}</h3>
     <table class="data-table">
       <thead><tr><th>ID</th><th>用例名称</th><th>协议</th><th>维度</th><th>等级</th><th>结果</th><th>HTTP</th><th>E2E</th><th>TTFT</th><th>TPOT</th><th>输出</th><th>诊断备注</th></tr></thead>
-      <tbody>{"".join(case_rows)}</tbody>
+      <tbody>{"".join(case_rows) if case_rows else '<tr><td colspan="12" style="text-align:center;color:#6b7280;">本次模式未执行功能兼容性用例</td></tr>'}</tbody>
     </table>
   </div>
 
@@ -962,7 +1030,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
     <h3>2.3 模型能力边界与版本缺陷画像</h3>
     <div class="kpi-grid">
       <div class="kpi-box"><div class="kpi-label">Model 回显一致性</div><div class="kpi-val">{'一致' if profile.get('model_echo_consistent') else '异常'}</div><div class="kpi-sub">{_esc(profile.get('observed_model_echoes'))}</div></div>
-      <div class="kpi-box"><div class="kpi-label">常驻思考真实性</div><div class="kpi-val">{'已验证' if profile.get('permanent_thinking_verified') else '未通过'}</div><div class="kpi-sub">原生 reasoning_content</div></div>
+      <div class="kpi-box"><div class="kpi-label">常驻思考真实性</div><div class="kpi-val">{_esc(think_lbl)}</div><div class="kpi-sub">原生 reasoning_content</div></div>
       <div class="kpi-box"><div class="kpi-label">疑似静默忽略参数</div><div class="kpi-val">{profile.get('silent_param_ignore_count', 0)} 项</div><div class="kpi-sub">非法固定参数返回 200</div></div>
       <div class="kpi-box"><div class="kpi-label">缓存有效性核验</div><div class="kpi-val">{_esc(profile.get('cache_authenticity'))}</div><div class="kpi-sub">70k Warm → 30s → Probe</div></div>
     </div>

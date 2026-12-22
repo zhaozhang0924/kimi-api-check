@@ -13,32 +13,59 @@
 
 ## 快速开始
 
-### 1. 一键在 `knl-pc` 远端执行全量验收（推荐）
+### 1. 默认模式：仅验证客户第一个文档（供应商自测基线标准，`--tier baseline` 默认）
+
+无需传入 `--tier`，默认即严格验证《Kimi-K3.1-Pro 供应商自测基线标准》全部内容（三协议探活 + Doc 1 14 项核心兼容性 44 用例 + TTFT/TPOT 16k/64k/100k×10 + 70k Warm→30s→Probe 缓存 + 4 项 Checklist），**不跑** 92 项扩展复测、**不跑**阶梯并发压测、**不跑** `yuanji-sla-benchmark`：
 
 ```bash
 KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
   --base-url "https://api.vendor.example.com" \
-  --model "kimi-k3.1-pro" \
-  --tier full
+  --model "kimi-k3.1-pro"
 ```
 
-### 2. 常用执行档位
+### 2. 一键全量模式（`--all` 或 `--tier all` / `--tier full`）
 
-| 档位 (`--tier`) | 覆盖范围 | 适用场景 |
-|---|---|---|
-| `smoke` | 三协议探活 + 19 项核心用例 + 2 样本快速 TTFT | 拿 Key 后 1~2 分钟快速确认连通与基本形态 |
-| `baseline` | 全部 115 项（92 Doc2 + 23 扩展/三协议）+ 快速 3 档 TTFT×10 + TPOT + 70k Warm→30s→Probe 缓存 | 严格对标供应商自测基线准出 |
-| `full`（默认） | `baseline` 全部内容 + 阶梯并发 SLA 压测 (`c=1,4,8`) + 可选 `yuanji-sla-benchmark` 联合融合 | 正式入场验收与深度能力边界评估 |
-| `retest92` | 精准复测 Doc 2 全部 92 项 Chat 用例 | 缺陷修复后快速回归复测 |
-
-### 3. 结合 `yuanji-sla-benchmark` 与 `arxivmath` 实测分
+需要同时跑完 Doc 1 基线 + Doc 2 完整 92 项缺陷复测 + 三协议扩展（共 115 项）+ 内置阶梯并发 SLA 压测 (`c=1,4,8`) 时，直接追加 `--all`：
 
 ```bash
-# 方式 A：在 knl-pc 执行期间直接联合触发 yuanji-sla-benchmark
 KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
   --base-url "https://api.vendor.example.com" \
   --model "kimi-k3.1-pro" \
-  --tier full \
+  --all
+```
+
+### 3. 多种验证方式对比（预设模式 `--tier`）
+
+| 验证模式 (`--tier`) | 快捷开关 | 核心用例 | TTFT / TPOT | 70k 缓存 | 阶梯并发压测 | 预估 Token 消耗 | 适用场景 |
+|---|---|---|---|---|---:|---|---|
+| **`baseline`（默认）** | 不传参数 | Doc 1 核心 **44 项**（覆盖全部 14 项要求） | `quick` (16k/64k/100k ×10) | ✓ (30s) | ✗ | **~1.91M - 2.16M** | **日常默认：仅验证客户第一个文档全部要求** |
+| **`all`**（别名 `full`） | `--all` | 全量 **115 项**（92 Doc2 + 23 扩展/三协议） | `quick` (16k/64k/100k ×10) | ✓ (30s) | ✓ (`1,4,8`) | **~2.00M - 2.29M** | 正式入场全量验收与深度能力边界评估 |
+| **`compat-only`** | — | Doc 1 核心 **44 项**（覆盖全部 14 项要求） | ✗ | ✗ | ✗ | **~15k - 25k** | 极省 Token，快速核验 14 项协议/参数兼容性 |
+| **`perf-only`** | — | 仅三协议连通探活（0 兼容用例） | `quick` (16k/64k/100k ×10) | ✓ (30s) | ✗ | **~1.90M - 2.13M** | 仅复测 Doc 1 延迟与 70k 前缀缓存达标线 |
+| **`retest92`** | — | Doc 2 全部 **92 项** Chat 缺陷复测 | ✗ | ✗ | ✗ | **~45k - 65k** | 缺陷修复后精准回归 92 项边界与参数用例 |
+| **`smoke`** | — | Doc 1 核心子集 **18 项** | `quick` (16k/64k/100k ×2) | ✗ | ✗ | **~359k - 408k** | 拿 Key 后 1~2 分钟快速冒烟连通与首字速度 |
+
+### 4. 可组合模块开关（覆盖任意预设，`remote-run` 自动透传至 `knl-pc`）
+
+任意预设均可与以下开关自由叠加，启动时会在 stdout 与 `events.jsonl` 打印完整解析方案（各模块 ON/OFF 与动态 Token 预估区间）：
+
+| 开关参数 | 作用说明 | 典型组合示例 |
+|---|---|---|
+| `--all` | 快捷开启全量（Doc 1 基线 + 92 项复测 + 阶梯并发压测） | `--all --no-stress`（全量 115 项 + 性能缓存，跳过并发压测） |
+| `--with-retest92` / `--no-retest92` | 单独开启 / 关闭 Doc 2 完整 92 项缺陷复测 | `--tier baseline --with-retest92` |
+| `--with-stress` / `--no-stress` | 单独开启 / 关闭阶梯并发 SLA 压测（默认 `1,4,8`） | `--tier baseline --with-stress --stress-concurrency 1,4,8,16` |
+| `--with-ttft` / `--no-ttft` | 单独开启 / 关闭 TTFT/TPOT（配合 `--ttft-mode quick\|full\|skip`、`--ttft-samples N`） | `--tier baseline --no-ttft` 或 `--tier baseline --ttft-mode full` |
+| `--with-cache` / `--no-cache` | 单独开启 / 关闭 70k 缓存验证（`--skip-cache` 为兼容别名，配合 `--cache-wait N`） | `--tier compat-only --with-cache` |
+| `--yuanji-run` / `--yuanji-summary` | 联合调用或事后融合 `knl-pc` 上的 `yuanji-sla-benchmark` 压测 | `--all --yuanji-run --arxivmath-score 64.2` |
+
+### 5. 结合 `yuanji-sla-benchmark` 与 `arxivmath` 实测分
+
+```bash
+# 方式 A：全量验收期间联合触发 yuanji-sla-benchmark
+KIMI_API_KEY="sk-your-key" python3 kimi_check.py remote-run \
+  --base-url "https://api.vendor.example.com" \
+  --model "kimi-k3.1-pro" \
+  --all \
   --yuanji-run \
   --arxivmath-score 64.2
 
@@ -48,11 +75,11 @@ python3 kimi_check.py report runs/<run_id>/run.json \
   --arxivmath-score 64.2
 ```
 
-### 4. 零密钥本地/远端自测（内置 Mock Kimi K3.1 Pro 服务端）
+### 6. 零密钥本地/远端自测（内置 Mock Kimi K3.1 Pro 服务端）
 
 ```bash
-# 同时验证「全量通过 Mock」与「注入缺陷 Mock」双模式
-python3 kimi_check.py selftest --mode both
+# 默认同时验证 baseline（默认档）与 all（全量档）下的 passing & defect 双模式
+python3 kimi_check.py selftest --mode both --tier both
 
 # 运行完整单元测试
 python3 -m unittest discover -s tests -v
