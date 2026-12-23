@@ -81,7 +81,9 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
     max_v = max(max_v * 1.18, 1000.0)
     n = len(executed)
     group_w = cw / max(n, 1)
-    bar_w = min(28.0, group_w * 0.22)
+    bar_gap = 3.0 if n >= 5 else 4.0
+    bar_w = min(22.0, group_w * 0.19) if n >= 5 else min(28.0, group_w * 0.22)
+    val_fs = 8.0 if n >= 5 else 9.0
 
     col_off = "#94a3b8"
     col_lim = "#cbd5e1"
@@ -107,16 +109,16 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
             (b.get("actual_avg_ms") or 0, col_avg_pass if b.get("pass_avg") else col_avg_fail),
             (b.get("actual_p90_ms") or 0, col_p90_pass if b.get("pass_p90") else col_p90_fail),
         ]
-        start_x = gx - (len(vals) * bar_w + (len(vals) - 1) * 4) / 2.0
+        start_x = gx - (len(vals) * bar_w + (len(vals) - 1) * bar_gap) / 2.0
         for j, (v, color) in enumerate(vals):
-            bx = start_x + j * (bar_w + 4)
+            bx = start_x + j * (bar_w + bar_gap)
             bh = ch * (v / max_v)
             by = pad_t + ch - bh
             parts.append(
                 f'<rect data-bar="ttft" x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{max(bh, 1):.1f}" fill="{color}" rx="3"/>'
             )
             if v > 0:
-                parts.append(f'<text x="{bx + bar_w / 2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-size="9" fill="#334155">{v:.0f}</text>')
+                parts.append(f'<text x="{bx + bar_w / 2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-size="{val_fs}" fill="#334155">{v:.0f}</text>')
         parts.append(f'<text x="{gx:.1f}" y="{h - 18}" text-anchor="middle" font-size="11" font-weight="600" fill="#1e293b">{_esc(b["label"])}</text>')
 
     avg_has_pass = any(bool(b.get("pass_avg")) for b in executed)
