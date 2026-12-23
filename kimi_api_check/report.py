@@ -581,12 +581,12 @@ def render_html(run_data: Dict[str, Any]) -> str:
     for g in compat_14:
         pc = g.get("protocol_coverage") or {}
         compat_rows.append(
-            f"<tr><td class='tc'><strong>{g['id']}</strong></td><td><a href='#detail-compat-{g['id']}'><strong>{_esc(g['name'])}</strong></a></td>"
-            f"<td class='tc'>{_badge_html(g['functional_verdict'])}</td>"
-            f"<td class='tc'>{_badge_html(g['compatibility_verdict'])}</td>"
-            f"<td class='mono tc'>{_esc(pc.get('chat', '—'))}</td>"
-            f"<td class='mono tc'>{_esc(pc.get('responses', '—'))}</td>"
-            f"<td class='mono tc'>{_esc(pc.get('messages', '—'))}</td>"
+            f"<tr><td class='tc nw'><strong>{g['id']}</strong></td><td><a href='#detail-compat-{g['id']}'><strong>{_esc(g['name'])}</strong></a></td>"
+            f"<td class='tc nw'>{_badge_html(g['functional_verdict'])}</td>"
+            f"<td class='tc nw'>{_badge_html(g['compatibility_verdict'])}</td>"
+            f"<td class='mono tc nw'>{_esc(pc.get('chat', '—'))}</td>"
+            f"<td class='mono tc nw'>{_esc(pc.get('responses', '—'))}</td>"
+            f"<td class='mono tc nw'>{_esc(pc.get('messages', '—'))}</td>"
             f"<td>{_esc(g['note'])}</td></tr>"
         )
 
@@ -686,17 +686,17 @@ def render_html(run_data: Dict[str, Any]) -> str:
             if c.get("status") in ("failed", "blocked") and c.get("response_excerpt"):
                 extra_resp = f'<div class="excerpt">脱敏响应: {_esc(str(c["response_excerpt"])[:320])}</div>'
             rows_html.append(
-                f"<tr><td class='mono'>{_esc(c['case_id'])}</td><td class='tc'>{_esc(c['protocol'])}</td>"
-                f"<td>{_esc(c['name'])}</td><td class='tc'>{_esc(c['level'])}</td>"
-                f"<td class='tc'>{_badge_html(c['status'])}</td>"
-                f"<td class='tr mono'>{_esc(c.get('http_status') or '—')}</td>"
-                f"<td class='tr'>{_fmt_ms(c.get('e2e_ms'))}</td><td class='tr'>{_fmt_ms(c.get('ttft_ms'))}</td>"
-                f"<td class='tc mono'>{tok_s}</td><td class='mono sm'>{_esc(_fmt_req_ids(c.get('request_ids')))}</td>"
-                f"<td>{_esc(c.get('diagnosis') or '')}{extra_resp}</td></tr>"
+                f"<tr><td class='mono nw'>{_esc(c['case_id'])}</td><td class='tc nw'>{_esc(c['protocol'])}</td>"
+                f"<td>{_esc(c['name'])}</td><td class='tc nw'>{_esc(c['level'])}</td>"
+                f"<td class='tc nw'>{_badge_html(c['status'])}</td>"
+                f"<td class='tr mono nw'>{_esc(c.get('http_status') or '—')}</td>"
+                f"<td class='tr nw'>{_fmt_ms(c.get('e2e_ms'))}</td><td class='tr nw'>{_fmt_ms(c.get('ttft_ms'))}</td>"
+                f"<td class='tc mono nw'>{tok_s}</td><td class='mono sm'>{_esc(_fmt_req_ids(c.get('request_ids')))}</td>"
+                f"<td class='diag-col'>{_esc(c.get('diagnosis') or '')}{extra_resp}</td></tr>"
             )
         tbl_html = (
-            '<table><thead><tr><th>ID</th><th>协议</th><th>检查内容</th><th>等级</th><th>结果</th>'
-            '<th>HTTP</th><th>E2E</th><th>TTFT</th><th>In/Out Tok</th><th>Request ID</th><th>详细诊断</th></tr></thead>'
+            '<table class="detail-tbl"><thead><tr><th class="nw">ID</th><th class="nw">协议</th><th>检查内容</th><th class="nw">等级</th><th class="nw">结果</th>'
+            '<th class="nw">HTTP</th><th class="nw">E2E</th><th class="nw">TTFT</th><th class="nw">In/Out</th><th>Request ID</th><th class="diag-col">详细诊断</th></tr></thead>'
             f'<tbody>{"".join(rows_html)}</tbody></table>'
             if rows_html
             else '<div class="empty-box">本次模式未执行该项用例</div>'
@@ -829,8 +829,10 @@ tbody tr:nth-child(even) {{ background: #fcfdff; }}
 tr.muted-row td {{ color: #94a3b8; background: #f8fafc; }}
 .tc {{ text-align: center; }}
 .tr {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
+.nw {{ white-space: nowrap; }}
 .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }}
 .sm {{ font-size: 11px; max-width: 170px; word-break: break-all; }}
+.diag-col {{ word-break: break-word; overflow-wrap: anywhere; }}
 .badge {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; white-space: nowrap; }}
 .b-pass {{ background: #dcfce7; color: #166534; }}
 .b-fail {{ background: #fee2e2; color: #991b1b; }}
@@ -853,13 +855,17 @@ a:hover {{ text-decoration: underline; }}
   section {{ padding: 12px 14px; margin-bottom: 10px; break-inside: auto; }}
   .part-banner, h2, h3 {{ break-after: avoid; page-break-after: avoid; }}
   .table-scroll {{ overflow: visible !important; }}
-  table {{ font-size: 9.5px; width: 100%; table-layout: auto; }}
-  th, td {{ padding: 4px 5px; word-break: break-word; overflow-wrap: anywhere; }}
-  thead th {{ white-space: normal; }}
+  table {{ font-size: 9.2px; width: 100%; table-layout: auto; }}
+  th, td {{ padding: 4px 5px; word-break: break-word; }}
+  thead th {{ white-space: nowrap; }}
+  .nw {{ white-space: nowrap !important; }}
   .tr {{ white-space: nowrap; }}
-  .mono {{ font-size: 9px; }}
-  .sm {{ font-size: 8.5px; max-width: 110px; }}
-  .badge {{ font-size: 9px; padding: 1px 6px; }}
+  .mono {{ font-size: 8.6px; }}
+  .sm {{ font-size: 8px; max-width: 96px; word-break: break-all; }}
+  .diag-col {{ max-width: 210px; word-break: break-word; overflow-wrap: anywhere; }}
+  table.detail-tbl {{ font-size: 8.3px; }}
+  table.detail-tbl th, table.detail-tbl td {{ padding: 3px 4px; }}
+  .badge {{ font-size: 8.6px; padding: 1px 5px; }}
   .detail-group {{ break-inside: avoid; page-break-inside: avoid; padding: 9px 10px; margin: 8px 0; }}
   .chart-svg {{ break-inside: avoid; page-break-inside: avoid; }}
 }}
