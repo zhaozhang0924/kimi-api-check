@@ -543,7 +543,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
     alert_html = ""
     if alert_items:
         li_html = "".join(f"<li>{_esc(x)}</li>" for x in alert_items)
-        alert_html = f'<div class="warn-banner"><strong>⚠ 重要测试环境与资金情况说明</strong><ul>{li_html}</ul></div>'
+        alert_html = f'<div class="note-box"><strong>测试环境与资金情况说明</strong><ul>{li_html}</ul></div>'
 
     # Checklist rows (placed FIRST right after header!)
     checklist_rows = []
@@ -571,7 +571,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
     arx_diff_s = f"{arx['diff_pct']:+.2f}%" if arx.get("diff_pct") is not None else "—"
     arx_samples_s = f"{ad.get('num_samples', '—')} / 跳过 {ad.get('skipped_count', 0)}" if arx.get("executed") else "—"
     arx_quota_callout = (
-        f'<div class="warn-banner" style="margin-top:10px"><strong>⚠ 资金不足中断说明：</strong>{_esc(ad["quota_note"])}</div>'
+        f'<div class="note-box" style="margin-top:10px"><strong>资金不足中断说明：</strong>{_esc(ad["quota_note"])}</div>'
         if ad.get("quota_note")
         else ""
     )
@@ -794,10 +794,11 @@ def render_html(run_data: Dict[str, Any]) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Kimi-K3.1-Pro 供应商自测基线验收报告</title>
 <style>
-@page {{ size: A4; margin: 14mm 12mm; }}
+@page {{ size: A4; margin: 12mm 10mm; }}
 * {{ box-sizing: border-box; }}
 body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-  background: #f8fafc; color: #0f172a; font-size: 13px; line-height: 1.55; margin: 0; padding: 24px 24px 64px; }}
+  background: #f8fafc; color: #0f172a; font-size: 13px; line-height: 1.55; margin: 0; padding: 24px 24px 64px;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
 .container {{ max-width: 1140px; margin: 0 auto; }}
 .hero {{ background: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid #1d4ed8; border-radius: 10px; padding: 20px 24px; margin-bottom: 16px; }}
 .hero h1 {{ margin: 0 0 8px; font-size: 22px; color: #0f172a; }}
@@ -810,15 +811,16 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsof
   color: #1e293b; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; }}
 .copy-btn:hover {{ background: #f1f5f9; }}
 .copy-btn.copied {{ color: #15803d; background: #f0fdf4; border-color: #86efac; }}
-.warn-banner {{ background: #fffbeb; border: 1px solid #fcd34d; border-left: 4px solid #d97706; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 12.5px; color: #78350f; }}
-.warn-banner ul {{ margin: 6px 0 0 18px; padding: 0; }}
-.warn-banner li {{ margin: 3px 0; }}
+.note-box {{ background: #ffffff; border: 1px solid #cbd5e1; border-radius: 8px; padding: 11px 15px; margin-bottom: 16px; font-size: 12.5px; color: #334155; }}
+.note-box strong {{ color: #0f172a; }}
+.note-box ul {{ margin: 6px 0 0 18px; padding: 0; }}
+.note-box li {{ margin: 3px 0; }}
 section {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 22px; margin-bottom: 16px; }}
-.part-banner {{ background: linear-gradient(90deg, #1e3a8a, #2563eb); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 15px; font-weight: 700; margin: 22px 0 12px; }}
+.part-banner {{ background: #1e293b; color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 15px; font-weight: 700; margin: 22px 0 12px; }}
 h2 {{ margin: 0 0 12px; font-size: 16.5px; color: #0f172a; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
 h3 {{ margin: 16px 0 8px; font-size: 14.5px; color: #1e293b; }}
 h4 {{ margin: 0; font-size: 13.5px; color: #0f172a; }}
-.callout {{ background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 10px 0 14px; font-size: 12.5px; color: #1e3a8a; }}
+.callout {{ background: #f8fafc; border: 1px solid #e2e8f0; padding: 9px 13px; border-radius: 6px; margin: 10px 0 14px; font-size: 12.5px; color: #334155; }}
 .table-scroll {{ overflow-x: auto; }}
 table {{ width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 12.2px; }}
 th, td {{ border: 1px solid #e2e8f0; padding: 7px 9px; vertical-align: top; text-align: left; }}
@@ -840,11 +842,27 @@ tr.muted-row td {{ color: #94a3b8; background: #f8fafc; }}
 .detail-group {{ border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 14px; margin: 12px 0; background: #fff; page-break-inside: avoid; }}
 .dg-hdr {{ display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }}
 .req-note {{ margin: 4px 0 8px; font-size: 12px; color: #475569; }}
-.excerpt {{ margin-top: 4px; padding: 5px 8px; background: #fff1f2; border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #881337; word-break: break-all; }}
+.excerpt {{ margin-top: 4px; padding: 5px 8px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #475569; word-break: break-all; }}
 a {{ color: #1d4ed8; text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 .footer {{ text-align: center; color: #94a3b8; font-size: 11.5px; margin-top: 24px; }}
-@media print {{ body {{ background: #fff; padding: 0; }} .toolbar, .nav-pills {{ display: none !important; }} }}
+@media print {{
+  body {{ background: #fff; padding: 0; font-size: 11px; }}
+  .container {{ max-width: 100%; }}
+  .toolbar, .nav-pills {{ display: none !important; }}
+  section {{ padding: 12px 14px; margin-bottom: 10px; break-inside: auto; }}
+  .part-banner, h2, h3 {{ break-after: avoid; page-break-after: avoid; }}
+  .table-scroll {{ overflow: visible !important; }}
+  table {{ font-size: 9.5px; width: 100%; table-layout: auto; }}
+  th, td {{ padding: 4px 5px; word-break: break-word; overflow-wrap: anywhere; }}
+  thead th {{ white-space: normal; }}
+  .tr {{ white-space: nowrap; }}
+  .mono {{ font-size: 9px; }}
+  .sm {{ font-size: 8.5px; max-width: 110px; }}
+  .badge {{ font-size: 9px; padding: 1px 6px; }}
+  .detail-group {{ break-inside: avoid; page-break-inside: avoid; padding: 9px 10px; margin: 8px 0; }}
+  .chart-svg {{ break-inside: avoid; page-break-inside: avoid; }}
+}}
 </style>
 </head>
 <body>
