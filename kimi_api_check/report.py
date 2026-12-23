@@ -71,8 +71,8 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
     executed = [b for b in buckets if b.get("executed")]
     if not executed:
         return '<div class="empty-box">未执行 TTFT 分档冷请求测试</div>'
-    w, h = 760, 265
-    pad_l, pad_r, pad_t, pad_b = 64, 24, 34, 48
+    w, h = 760, 272
+    pad_l, pad_r, pad_t, pad_b = 64, 24, 40, 48
     cw, ch = w - pad_l - pad_r, h - pad_t - pad_b
     max_v = max(
         max(b.get("official_avg_ms") or 0, b.get("pass_avg_ms") or 0, b.get("actual_avg_ms") or 0, b.get("actual_p90_ms") or 0)
@@ -83,6 +83,13 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
     group_w = cw / max(n, 1)
     bar_w = min(28.0, group_w * 0.22)
 
+    col_off = "#94a3b8"
+    col_lim = "#cbd5e1"
+    col_avg_pass = "#10b981"
+    col_avg_fail = "#f97316"
+    col_p90_pass = "#2563eb"
+    col_p90_fail = "#dc2626"
+
     parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg" xmlns="http://www.w3.org/2000/svg">']
     parts.append('<rect width="100%" height="100%" fill="#ffffff" rx="8"/>')
     for i in range(5):
@@ -90,31 +97,56 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
         y = pad_t + ch - ch * (yv / max_v)
         parts.append(f'<line x1="{pad_l}" y1="{y:.1f}" x2="{w - pad_r}" y2="{y:.1f}" stroke="#e2e8f0" stroke-dasharray="3,3"/>')
         parts.append(f'<text x="{pad_l - 8}" y="{y + 4:.1f}" text-anchor="end" font-size="10" fill="#64748b">{yv:.0f}</text>')
+    parts.append(f'<text x="{pad_l - 8}" y="{pad_t - 10}" text-anchor="end" font-size="9.5" fill="#94a3b8">ms</text>')
 
     for idx, b in enumerate(executed):
         gx = pad_l + idx * group_w + group_w / 2.0
         vals = [
-            (b.get("official_avg_ms") or 0, "#94a3b8"),
-            (b.get("pass_avg_ms") or 0, "#cbd5e1"),
-            (b.get("actual_avg_ms") or 0, "#10b981" if b.get("pass_avg") else "#ef4444"),
-            (b.get("actual_p90_ms") or 0, "#2563eb" if b.get("pass_p90") else "#dc2626"),
+            (b.get("official_avg_ms") or 0, col_off),
+            (b.get("pass_avg_ms") or 0, col_lim),
+            (b.get("actual_avg_ms") or 0, col_avg_pass if b.get("pass_avg") else col_avg_fail),
+            (b.get("actual_p90_ms") or 0, col_p90_pass if b.get("pass_p90") else col_p90_fail),
         ]
         start_x = gx - (len(vals) * bar_w + (len(vals) - 1) * 4) / 2.0
         for j, (v, color) in enumerate(vals):
             bx = start_x + j * (bar_w + 4)
             bh = ch * (v / max_v)
             by = pad_t + ch - bh
-            parts.append(f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{max(bh, 1):.1f}" fill="{color}" rx="3"/>')
+            parts.append(
+                f'<rect data-bar="ttft" x="{bx:.1f}" y="{by:.1f}" width="{bar_w:.1f}" height="{max(bh, 1):.1f}" fill="{color}" rx="3"/>'
+            )
             if v > 0:
                 parts.append(f'<text x="{bx + bar_w / 2:.1f}" y="{by - 4:.1f}" text-anchor="middle" font-size="9" fill="#334155">{v:.0f}</text>')
         parts.append(f'<text x="{gx:.1f}" y="{h - 18}" text-anchor="middle" font-size="11" font-weight="600" fill="#1e293b">{_esc(b["label"])}</text>')
 
-    legends = [("原厂 avg", "#94a3b8"), ("达标上限 avg", "#cbd5e1"), ("实测 avg", "#10b981"), ("实测 P90", "#2563eb")]
-    lx = pad_l
+    avg_has_pass = any(bool(b.get("pass_avg")) for b in executed)
+    avg_has_fail = any(not bool(b.get("pass_avg")) for b in executed)
+    p90_has_pass = any(bool(b.get("pass_p90")) for b in executed)
+    p90_has_fail = any(not bool(b.get("pass_p90")) for b in executed)
+
+    legends: List[Tuple[str, str]] = [("原厂 avg", col_off), ("达标上限 avg", col_lim)]
+    if avg_has_pass and avg_has_fail:
+        legends.append(("实测 avg(达标)", col_avg_pass))
+        legends.append(("实测 avg(超标)", col_avg_fail))
+    elif avg_has_pass:
+        legends.append(("实测 avg (达标)", col_avg_pass))
+    else:
+        legends.append(("实测 avg (超标)", col_avg_fail))
+
+    if p90_has_pass and p90_has_fail:
+        legends.append(("实测 P90(达标)", col_p90_pass))
+        legends.append(("实测 P90(超标)", col_p90_fail))
+    elif p90_has_pass:
+        legends.append(("实测 P90 (达标)", col_p90_pass))
+    else:
+        legends.append(("实测 P90 (超标)", col_p90_fail))
+
+    lx = float(pad_l)
     for lbl, col in legends:
-        parts.append(f'<rect x="{lx}" y="10" width="10" height="10" fill="{col}" rx="2"/>')
-        parts.append(f'<text x="{lx + 14}" y="19" font-size="10.5" fill="#475569">{lbl}</text>')
-        lx += 96
+        parts.append(f'<rect data-legend="ttft" x="{lx:.1f}" y="11" width="10" height="10" fill="{col}" rx="2"/>')
+        parts.append(f'<text x="{lx + 14:.1f}" y="20" font-size="10.5" fill="#475569">{lbl}</text>')
+        est_w = 14.0 + sum(10.5 if ord(ch) > 127 else 6.2 for ch in lbl) + 18.0
+        lx += est_w
     parts.append("</svg>")
     return "".join(parts)
 
@@ -127,11 +159,14 @@ def _svg_tpot_bar_chart(tpot: Dict[str, Any]) -> str:
         ("TPOT P50", tpot.get("official_p50_ms", 29), tpot.get("pass_p50_ms", 38), tpot.get("p50_ms") or 0, tpot.get("pass_p50")),
         ("TPOT P90", tpot.get("official_p90_ms", 35), tpot.get("pass_p90_ms", 46), tpot.get("p90_ms") or 0, tpot.get("pass_p90")),
     ]
-    w, h = 760, 185
-    pad_l, pad_r, pad_t, pad_b = 92, 54, 28, 22
+    w, h = 760, 192
+    pad_l, pad_r, pad_t, pad_b = 92, 54, 34, 22
     cw = w - pad_l - pad_r
     max_v = max(max(m[1], m[2], m[3]) for m in metrics) * 1.25
     row_h = (h - pad_t - pad_b) / len(metrics)
+
+    col_pass = "#10b981"
+    col_fail = "#ef4444"
 
     parts = [f'<svg viewBox="0 0 {w} {h}" class="chart-svg" xmlns="http://www.w3.org/2000/svg">']
     parts.append('<rect width="100%" height="100%" fill="#ffffff" rx="8"/>')
@@ -143,10 +178,28 @@ def _svg_tpot_bar_chart(tpot: Dict[str, Any]) -> str:
         off_x = pad_l + cw * (off_v / max_v)
         parts.append(f'<line x1="{off_x:.1f}" y1="{cy - 15:.1f}" x2="{off_x:.1f}" y2="{cy + 15:.1f}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="3,2"/>')
         act_w = cw * (act_v / max_v)
-        col = "#10b981" if ok else "#ef4444"
-        parts.append(f'<rect x="{pad_l}" y="{cy - 8:.1f}" width="{max(act_w, 2):.1f}" height="16" fill="{col}" rx="3"/>')
+        col = col_pass if ok else col_fail
+        parts.append(f'<rect data-bar="tpot" x="{pad_l}" y="{cy - 8:.1f}" width="{max(act_w, 2):.1f}" height="16" fill="{col}" rx="3"/>')
         parts.append(f'<text x="{pad_l + max(act_w, lim_w) + 8:.1f}" y="{cy + 4:.1f}" font-size="10.5" font-weight="600" fill="#334155">{act_v:.1f}ms (≤{lim_v:.0f}ms)</text>')
-    parts.append(f'<text x="{pad_l}" y="16" font-size="10" fill="#64748b">虚线=原厂基线 | 灰底=达标上限(≤×1.3) | 彩条=实测 TPOT (ms/token)</text>')
+
+    lx = float(pad_l)
+    parts.append(f'<line x1="{lx:.1f}" y1="15" x2="{lx + 14:.1f}" y2="15" stroke="#64748b" stroke-width="1.5" stroke-dasharray="3,2"/>')
+    parts.append(f'<text x="{lx + 18:.1f}" y="19" font-size="10.5" fill="#475569">原厂基线</text>')
+    lx += 78.0
+    parts.append(f'<rect x="{lx:.1f}" y="10" width="10" height="10" fill="#f1f5f9" stroke="#cbd5e1" rx="2"/>')
+    parts.append(f'<text x="{lx + 14:.1f}" y="19" font-size="10.5" fill="#475569">达标上限 (≤×1.3)</text>')
+    lx += 116.0
+    has_pass = any(bool(m[4]) for m in metrics)
+    has_fail = any(not bool(m[4]) for m in metrics)
+    tpot_legends: List[Tuple[str, str]] = []
+    if has_pass:
+        tpot_legends.append(("实测 TPOT (达标)", col_pass))
+    if has_fail:
+        tpot_legends.append(("实测 TPOT (超标)", col_fail))
+    for lbl, col in tpot_legends:
+        parts.append(f'<rect data-legend="tpot" x="{lx:.1f}" y="10" width="10" height="10" fill="{col}" rx="2"/>')
+        parts.append(f'<text x="{lx + 14:.1f}" y="19" font-size="10.5" fill="#475569">{lbl}</text>')
+        lx += 14.0 + sum(10.5 if ord(ch) > 127 else 6.2 for ch in lbl) + 16.0
     parts.append("</svg>")
     return "".join(parts)
 

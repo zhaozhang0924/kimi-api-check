@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,6 +21,7 @@ from kimi_api_check.evaluator import evaluate_arxivmath
 from kimi_api_check.media import make_solid_png_bytes, red_mp4_bytes, sample_svg_data_url
 from kimi_api_check.mock_server import MockKimiServer
 from kimi_api_check.redaction import Redactor, verify_no_secret_leak
+from kimi_api_check.report import _svg_tpot_bar_chart, _svg_ttft_bar_chart
 from kimi_api_check.yuanji_bridge import parse_arxivmath_eval
 
 
@@ -165,6 +167,46 @@ class TestEndToEndMockVerification(unittest.TestCase):
                     # No extraneous Part 2 / 92-item clutter
                     self.assertNotIn("第二部分：我方深度能力", txt)
                     self.assertNotIn("92+ 项缺陷复测", txt)
+
+    def test_ttft_and_tpot_svg_legend_matches_bar_colors(self) -> None:
+        scenarios = [
+            # All fail (like current quota/perf run)
+            [
+                {"executed": True, "label": "2k - 20k", "official_avg_ms": 2641, "pass_avg_ms": 3434, "actual_avg_ms": 16066, "actual_p90_ms": 17276, "pass_avg": False, "pass_p90": False},
+                {"executed": True, "label": "50k - 80k", "official_avg_ms": 5775, "pass_avg_ms": 7508, "actual_avg_ms": 12178, "actual_p90_ms": 14807, "pass_avg": False, "pass_p90": False},
+            ],
+            # All pass
+            [
+                {"executed": True, "label": "2k - 20k", "official_avg_ms": 2641, "pass_avg_ms": 3434, "actual_avg_ms": 2500, "actual_p90_ms": 3100, "pass_avg": True, "pass_p90": True},
+            ],
+            # Mixed pass & fail
+            [
+                {"executed": True, "label": "2k - 20k", "official_avg_ms": 2641, "pass_avg_ms": 3434, "actual_avg_ms": 2500, "actual_p90_ms": 6000, "pass_avg": True, "pass_p90": False},
+                {"executed": True, "label": "50k - 80k", "official_avg_ms": 5775, "pass_avg_ms": 7508, "actual_avg_ms": 9000, "actual_p90_ms": 7000, "pass_avg": False, "pass_p90": True},
+            ],
+        ]
+        for buckets in scenarios:
+            svg = _svg_ttft_bar_chart(buckets)
+            bar_colors = set(re.findall(r'data-bar="ttft"[^>]*fill="([^"]+)"', svg))
+            legend_colors = set(re.findall(r'data-legend="ttft"[^>]*fill="([^"]+)"', svg))
+            self.assertTrue(bar_colors)
+            self.assertEqual(bar_colors, legend_colors)
+
+        for ok_avg, ok_p50, ok_p90 in [(True, True, True), (False, False, False), (True, False, True)]:
+            svg = _svg_tpot_bar_chart(
+                {
+                    "executed": True,
+                    "avg_ms": 20 if ok_avg else 50,
+                    "p50_ms": 25 if ok_p50 else 55,
+                    "p90_ms": 30 if ok_p90 else 60,
+                    "pass_avg": ok_avg,
+                    "pass_p50": ok_p50,
+                    "pass_p90": ok_p90,
+                }
+            )
+            bar_colors = set(re.findall(r'data-bar="tpot"[^>]*fill="([^"]+)"', svg))
+            legend_colors = set(re.findall(r'data-legend="tpot"[^>]*fill="([^"]+)"', svg))
+            self.assertEqual(bar_colors, legend_colors)
 
 
 if __name__ == "__main__":
