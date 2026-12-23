@@ -118,6 +118,29 @@ def parse_arxivmath_eval(path_or_dir: str) -> Dict[str, Any]:
 
     score_pct = _normalize_pct_score(raw_score)
     report_v2 = data.get("report_v2")
+    # Extract subset scores & perf summary if present (evalscope arxivmath structure)
+    subsets: List[Dict[str, Any]] = []
+    metrics_obj = data.get("metrics") if isinstance(data.get("metrics"), dict) else {}
+    for m in (metrics_obj.get("metrics") or []):
+        if not isinstance(m, dict):
+            continue
+        for cat in (m.get("categories") or []):
+            if not isinstance(cat, dict):
+                continue
+            for sub in (cat.get("subsets") or []):
+                if isinstance(sub, dict) and sub.get("name"):
+                    subsets.append(
+                        {
+                            "name": sub.get("name"),
+                            "num": sub.get("num"),
+                            "score": _normalize_pct_score(float(sub["score"])) if isinstance(sub.get("score"), (int, float)) else None,
+                        }
+                    )
+    perf_summary = None
+    pm = data.get("perf_metrics") or metrics_obj.get("perf_metrics")
+    if isinstance(pm, dict) and isinstance(pm.get("summary"), dict):
+        perf_summary = pm["summary"]
+
     return {
         "available": True,
         "executed": True,
@@ -126,11 +149,13 @@ def parse_arxivmath_eval(path_or_dir: str) -> Dict[str, Any]:
         "success": bool(data.get("success", True)),
         "raw_score": raw_score,
         "score": score_pct,
-        "num_samples": data.get("num_samples") or data.get("num"),
+        "num_samples": data.get("num_samples") or data.get("num") or metrics_obj.get("num"),
         "skipped_count": int(data.get("skipped_count") or 0),
         "elapsed_seconds": data.get("elapsed_seconds"),
         "retries_used": data.get("retries_used", 0),
         "rate_limited": bool(data.get("rate_limited", False)),
+        "subsets": subsets,
+        "perf_summary": perf_summary,
         "cache_stats": data.get("cache_stats"),
         "throughput_stats": data.get("throughput_stats"),
         "report_v2_name": Path(report_v2).name if report_v2 else None,

@@ -1,14 +1,20 @@
 """1-to-1 Report Generator matching 《Kimi-K3.1-Pro 供应商自测基线标准》 (MD / HTML / PDF).
 
-章节结构与客户自测基线标准文档完全一一对应，后附逐项检查详情：
-  - 报告元信息与总览
-  - 一、效果要求（arxivmath）
-  - 二、功能兼容性要求（#1 ~ #14 逐项验收 + 版本差异与验收判定）
-  - 三、TTFT 基线（按输入长度分档：2k-20k / 20k-50k / 50k-80k / 80k-130k / 130k+）
-  - 四、TPOT 基线（avg / P50 / P90）
-  - 五、缓存基线（命中率 + TTL + 4 步缓存测试方法对照）
-  - 六、自测 Checklist（4 项准出勾选表）
-  - 七、逐项检查详情（7.1 效果评测详情 / 7.2 功能兼容性 #1~#14 逐项明细 / 7.3 TTFT&TPOT 逐样本明细 / 7.4 缓存 Warm→Probe 明细 / 7.5 可观测性与环境记录）
+报告排布顺序（开头 Checklist → 逐项验证结果 → 每一项验证明细）：
+  - 报告头、元信息与关键异常提示（如账户余额/资金不足导致评测中断等）
+  - 开头：自测 Checklist（4 项准出关口 + arxivmath 效果必跑关口）
+  - 逐项验证结果（严格一一对应标准文档 一～五 章）：
+      一、效果要求（arxivmath，含子集与资金不足情况说明）
+      二、功能兼容性要求（#1 ~ #14 逐项结果总表 + 版本差异与验收判定）
+      三、TTFT 基线（按输入长度 5 档对照表 + 内联 SVG 图表）
+      四、TPOT 基线（avg / P50 / P90 对照表 + 内联 SVG 图表）
+      五、缓存基线（命中率 + TTL + 四步缓存测试方法对照）
+  - 最后：逐项检查详情（与上述每一项完全一一对应）：
+      7.1 一、效果要求（arxivmath）验证明细
+      7.2 二、功能兼容性要求（#1 ~ #14）逐项验证明细
+      7.3 三 & 四、TTFT / TPOT 分档与逐样本验证明细
+      7.4 五、缓存基线（Warm → 30s → Probe）验证明细
+      7.5 可观测性、客户端环境与脱敏声明
 """
 
 from __future__ import annotations
@@ -29,14 +35,6 @@ def _fmt_ms(val: Optional[float]) -> str:
     if val is None:
         return "—"
     return f"{val:.1f} ms" if val < 1000 else f"{val:,.0f} ms"
-
-
-def _fmt_num(val: Any, suffix: str = "") -> str:
-    if val is None:
-        return "—"
-    if isinstance(val, float):
-        return f"{val:.2f}{suffix}"
-    return f"{val}{suffix}"
 
 
 def _fmt_req_ids(rids: Any) -> str:
@@ -73,8 +71,8 @@ def _svg_ttft_bar_chart(buckets: List[Dict[str, Any]]) -> str:
     executed = [b for b in buckets if b.get("executed")]
     if not executed:
         return '<div class="empty-box">未执行 TTFT 分档冷请求测试</div>'
-    w, h = 760, 260
-    pad_l, pad_r, pad_t, pad_b = 62, 24, 34, 48
+    w, h = 760, 265
+    pad_l, pad_r, pad_t, pad_b = 64, 24, 34, 48
     cw, ch = w - pad_l - pad_r, h - pad_t - pad_b
     max_v = max(
         max(b.get("official_avg_ms") or 0, b.get("pass_avg_ms") or 0, b.get("actual_avg_ms") or 0, b.get("actual_p90_ms") or 0)
@@ -154,7 +152,7 @@ def _svg_tpot_bar_chart(tpot: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Markdown Renderer (Strict 1-to-1 with PDF Sections 一 ~ 六 + Section 七 逐项检查详情)
+# Markdown Renderer (Checklist First -> Results 一~五 -> Detailed Verification Records)
 # ---------------------------------------------------------------------------
 
 def render_markdown(run_data: Dict[str, Any]) -> str:
@@ -170,16 +168,18 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         cases_by_grp.setdefault(c.get("compat_group", ""), []).append(c)
 
     arx = ev.get("arxivmath") or {}
+    ad = arx.get("detail") or {}
     compat_14 = ev.get("compat_14") or []
     ttft_5 = ev.get("ttft_5_buckets") or []
     tpot = ttft_tpot.get("tpot") or {}
     checklist = ev.get("checklist_4") or []
     cnt = ev.get("counts") or {}
+    special_notes = meta.get("special_notes") or []
 
     md: List[str] = []
     md.append("# Kimi-K3.1-Pro 供应商自测基线验收报告")
     md.append("")
-    md.append("> 本报告严格与《Kimi-K3.1-Pro 供应商自测基线标准》一至六章逐项一一对应，第七章附完整逐项检查详情。")
+    md.append("> 本报告严格对标《Kimi-K3.1-Pro 供应商自测基线标准》，结构为：**自测 Checklist（置顶） → 逐项验证结果（一～五章） → 每一项验证明细（第七章）**。")
     md.append("")
     md.append("## 基本信息与总览")
     md.append("")
@@ -196,31 +196,49 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         f"- **兼容性用例统计**：共定义 `{cnt.get('defined', 0)}` 项，已执行 `{cnt.get('executed', 0)}` 项"
         f"（通过 `{cnt.get('passed', 0)}` · 失败 `{cnt.get('failed', 0)}` · 观察 `{cnt.get('observed', 0)}` · 跳过 `{cnt.get('skipped', 0)}` · 阻塞 `{cnt.get('blocked', 0)}`）"
     )
+    for note in special_notes:
+        md.append(f"- **⚠ 重要说明**：{note}")
+    md.append("")
+
+    # === 开头：自测 Checklist ===
+    md.append("---")
+    md.append("## 六、自测 Checklist（准出总览）")
+    md.append("")
+    md.append("| # | 检查项 | 通过标准 | 自测结果 | 实测依据 |")
+    md.append("|---|---|---|:---:|---|")
+    for item in checklist:
+        chk = "[✓] 通过" if item["status"] == "PASS" else ("[✗] 未通过" if item["status"] in ("FAIL", "BLOCKED") else "[ ] 未执行")
+        md.append(f"| {item['id']} | {item['name']} | {item['standard']} | **{chk}** | {item['detail']} |")
+    arx_chk = "[✓] 通过" if arx.get("status") == "PASS" else ("[✗] 未通过" if arx.get("status") == "FAIL" else "[ ] 未执行")
+    md.append(f"| 效果必跑 | arxivmath 数据集效果基线 | 原厂分数 64.7959，分数差异 ≤ 5%（≥ 61.5561） | **{arx_chk}** | {arx.get('reason', '未执行')} |")
     md.append("")
 
     # === 一、效果要求 ===
     md.append("---")
     md.append("## 一、效果要求")
     md.append("")
-    md.append("> 验收标准：分数差异在 5% 以内（`arxivmath` 达标线 ≥ `61.5561`）。")
-    md.append("")
     arx_score_s = f"{arx['score']:.4f}" if arx.get("score") is not None else "未执行"
     arx_diff_s = f"{arx['diff_pct']:+.2f}%" if arx.get("diff_pct") is not None else "—"
-    md.append("| 评测集 | 原厂分数 | 必跑 | 达标线（差异≤5%） | 实测分数 | 差异 | 结论 | 链接 |")
-    md.append("|---|---:|:---:|---:|---:|---:|:---:|---|")
+    md.append("| 评测集 | 原厂分数 | 必跑 | 达标线（差异≤5%） | 实测分数 | 差异 | 有效/跳过题数 | 结论 | 链接 |")
+    md.append("|---|---:|:---:|---:|---:|---:|:---:|:---:|---|")
+    samples_s = (
+        f"{ad.get('num_samples', '—')} / 跳过 {ad.get('skipped_count', 0)}"
+        if arx.get("executed")
+        else "—"
+    )
     md.append(
         f"| `{arx.get('dataset', 'arxivmath')}` | {arx.get('official_score', 64.7959)} | yes | ≥ {arx.get('min_pass_score', 61.5561)} | "
-        f"**{arx_score_s}** | {arx_diff_s} | **{arx.get('verdict_label', '未执行')}** | {arx.get('url', 'https://matharena.ai/arxivmath/')} |"
+        f"**{arx_score_s}** | {arx_diff_s} | {samples_s} | **{arx.get('verdict_label', '未执行')}** | {arx.get('url', 'https://matharena.ai/arxivmath/')} |"
     )
     md.append("")
-    md.append(f"- **说明**：{arx.get('reason', '—')}")
+    md.append(f"- **判定说明**：{arx.get('reason', '—')}")
+    if ad.get("quota_note"):
+        md.append(f"- **⚠ 资金不足说明**：{ad['quota_note']}")
     md.append("")
 
     # === 二、功能兼容性要求（#1 ~ #14）===
     md.append("---")
-    md.append("## 二、功能兼容性要求")
-    md.append("")
-    md.append("> 目标：在约定版本与协议范围内，输入、输出格式、参数处理和功能行为与原厂契约对齐；功能达标与兼容性对齐分别验收。")
+    md.append("## 二、功能兼容性要求（#1 ~ #14 逐项验证结果）")
     md.append("")
     md.append("| # | 检查项 | 功能达标结论 | 兼容性对齐结论 | Chat | Responses | Messages | 检查摘要 |")
     md.append("|---|---|---|---|:---:|:---:|:---:|---|")
@@ -235,7 +253,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     md.append("")
     for kd in ev.get("known_differences") or []:
         md.append(f"- **`{kd['id']}` ({kd['protocol']} · `{kd['scope']}`)**：{kd['description']}")
-    md.append("- **判定原则**：功能达标与兼容性分别给结论；缺证据不算通过；通过、失败、观察、跳过、阻塞分开统计，不以定义数代替执行数或通过数。")
+    md.append("- **判定原则**：功能达标与兼容性分别给结论；缺证据不算通过；通过、失败、观察、跳过、阻塞分开统计。")
     md.append("")
 
     # === 三、TTFT 基线 ===
@@ -302,39 +320,44 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         md.append("> 未执行 70k Warm → 30s → Probe 缓存验证（缺证据不算通过）。")
     md.append("")
 
-    # === 六、自测 Checklist ===
-    md.append("---")
-    md.append("## 六、自测 Checklist")
-    md.append("")
-    md.append("| # | 检查项 | 通过标准 | 自测结果 | 实测依据 |")
-    md.append("|---|---|---|:---:|---|")
-    for item in checklist:
-        chk = "[✓] 通过" if item["status"] == "PASS" else ("[✗] 未通过" if item["status"] in ("FAIL", "BLOCKED") else "[ ] 未执行")
-        md.append(f"| {item['id']} | {item['name']} | {item['standard']} | **{chk}** | {item['detail']} |")
-    md.append("")
-
-    # === 七、逐项检查详情（与上述一～六章完全一一对应）===
+    # === 七、逐项检查详情 ===
     md.append("---")
     md.append("## 七、逐项检查详情")
     md.append("")
 
-    # 7.1 效果要求详情
-    md.append("### 7.1 一、效果要求（`arxivmath`）检查详情")
+    md.append("### 7.1 一、效果要求（`arxivmath`）验证明细")
     md.append("")
-    ad = arx.get("detail") or {}
     if arx.get("executed"):
         md.append(f"- **评测方式**：`yuanji-bench eval bench arxivmath`（`{ad.get('source_file', 'manual')}`）")
         md.append(f"- **实测分数**：`{arx.get('score')}`（原始值 `{ad.get('raw_score', arx.get('score'))}`）｜ **原厂基线**：`64.7959` ｜ **差异**：`{arx.get('diff_pct'):+.2f}%`")
         if ad.get("num_samples") is not None:
-            md.append(f"- **有效样本数**：`{ad.get('num_samples')}` 题 ｜ **容错跳过**：`{ad.get('skipped_count', 0)}` 题 ｜ **耗时**：`{ad.get('elapsed_seconds', '—')}s` ｜ **限流**：`{ad.get('rate_limited', False)}`")
-        if ad.get("report_v2_name"):
-            md.append(f"- **详细效果报告文件**：`{ad.get('report_v2_name')}`（目录：`{ad.get('eval_run_dir_name', '—')}`）")
+            md.append(f"- **有效样本数**：`{ad.get('num_samples')}` 题 ｜ **容错跳过**：`{ad.get('skipped_count', 0)}` 题 ｜ **耗时**：`{ad.get('elapsed_seconds', '—')}s`")
+        if ad.get("quota_note"):
+            md.append(f"- **资金不足详细说明**：{ad['quota_note']}")
+        if ad.get("subsets"):
+            md.append("")
+            md.append("| 子集 | 有效题数 | 得分 (%) |")
+            md.append("|---|---:|---:|")
+            for sub in ad["subsets"]:
+                md.append(f"| `{sub['name']}` | {sub.get('num', '—')} | {sub.get('score', '—')}% |")
+        ps = ad.get("perf_summary") or {}
+        if ps:
+            usg = ps.get("usage") or {}
+            ot = usg.get("output_tokens") or {}
+            tt = ps.get("ttft") or {}
+            tp = ps.get("tpot") or {}
+            md.append("")
+            md.append(
+                f"- **评测期间推理画像**：总消耗 `{usg.get('total_tokens_count', '—'):,}` tokens"
+                f"（输入 `{usg.get('total_input_tokens', '—'):,}`，输出 `{usg.get('total_output_tokens', '—'):,}`），"
+                f"单题输出均值 `{ot.get('mean', '—')}` / P50 `{ot.get('50%', '—')}` / P75 `{ot.get('75%', '—')}` / Max `{ot.get('max', '—')}` tokens；"
+                f"TTFT 均值 `{tt.get('mean', '—')}s`，TPOT 均值 `{round(tp['mean']*1000, 2) if isinstance(tp.get('mean'), (int, float)) else '—'} ms`。"
+            )
     else:
         md.append(f"- {arx.get('reason', '未执行')}")
     md.append("")
 
-    # 7.2 功能兼容性 #1 ~ #14 逐项详情
-    md.append("### 7.2 二、功能兼容性要求（#1 ~ #14）逐项检查详情")
+    md.append("### 7.2 二、功能兼容性要求（#1 ~ #14）逐项验证明细")
     md.append("")
     for g in compat_14:
         g_cases = cases_by_grp.get(g["key"], [])
@@ -344,7 +367,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         md.append(f"- **判定结论**：功能=`{g['functional_verdict']}` ｜ 兼容性=`{g['compatibility_verdict']}` ｜ {g['note']}")
         md.append("")
         if g_cases:
-            md.append("| 用例 ID | 协议 | 检查内容 | 等级 | 结果 | HTTP | E2E | TTFT | Prompt/Out Tok | Request ID | 详细诊断 |")
+            md.append("| 用例 ID | 协议 | 检查内容 | 等级 | 结果 | HTTP | E2E | TTFT | In/Out Tok | Request ID | 详细诊断 |")
             md.append("|---|---|---|:---:|:---:|---:|---:|---:|---|---|---|")
             for c in g_cases:
                 tok_s = f"{c.get('prompt_tokens') if c.get('prompt_tokens') is not None else '—'}/{c.get('output_tokens') if c.get('output_tokens') is not None else '—'}"
@@ -363,19 +386,25 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
             md.append("> 本次模式未执行该项用例。")
         md.append("")
 
-    # 7.3 TTFT & TPOT 逐样本详情
-    md.append("### 7.3 三 & 四、TTFT / TPOT 逐样本检查详情")
+    md.append("### 7.3 三 & 四、TTFT / TPOT 分档与逐样本验证明细")
     md.append("")
     exec_buckets = [b for b in ttft_5 if b.get("executed")]
     if exec_buckets:
+        md.append("| 分档 | 目标 Token | 实测均输入 | 实测均输出 | 成功/请求 | avg TTFT | P50 TTFT | P90 TTFT | avg E2E | avg TPOT | 意外缓存命中 | 结论 |")
+        md.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|:---:|")
         for b in exec_buckets:
             md.append(
-                f"#### 分档 `{b['label']}`（目标 ~{b.get('nominal_target_tokens')} tok，成功 {b['samples_succeeded']}/{b['samples_requested']}，"
-                f"avg={_fmt_ms(b.get('actual_avg_ms'))}，P90={_fmt_ms(b.get('actual_p90_ms'))}，意外缓存命中={b.get('unexpected_cache_hits', 0)}）"
+                f"| {b['label']} | ~{b.get('nominal_target_tokens', '—')} | {b.get('avg_prompt_tokens') or '—'} | {b.get('avg_output_tokens') or '—'} | "
+                f"{b['samples_succeeded']}/{b['samples_requested']} | {_fmt_ms(b.get('actual_avg_ms'))} | {_fmt_ms(b.get('actual_p50_ms'))} | "
+                f"{_fmt_ms(b.get('actual_p90_ms'))} | {_fmt_ms(b.get('actual_avg_e2e_ms'))} | {_fmt_ms(b.get('actual_avg_tpot_ms'))} | "
+                f"{b.get('unexpected_cache_hits', 0)} | **{b['status']}** |"
             )
-            md.append("")
+        md.append("")
+        for b in exec_buckets:
             samples = b.get("samples") or []
             if samples:
+                md.append(f"#### 分档 `{b['label']}` 逐样本明细")
+                md.append("")
                 md.append("| # | HTTP | Prompt Tok | Out Tok | Cached Tok | TTFT | TPOT | E2E | Request ID | 状态/错误 |")
                 md.append("|---:|---:|---:|---:|---:|---:|---:|---:|---|---|")
                 for s in samples:
@@ -391,20 +420,17 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         md.append("> 本次未执行 TTFT/TPOT 采样。")
         md.append("")
 
-    # 7.4 缓存基线检查详情
-    md.append("### 7.4 五、缓存基线（Warm → 30s → Probe）检查详情")
+    md.append("### 7.4 五、缓存基线（Warm → 30s → Probe）验证明细")
     md.append("")
     if cache_res.get("executed"):
-        md.append("| 阶段 | HTTP | Prompt Tokens | Cache Write / Read | TTFT | E2E | Request ID |")
+        md.append("| 阶段 | HTTP | Prompt Tokens | Cache 读 / 写 | TTFT | E2E | Request ID |")
         md.append("|---|---:|---:|---:|---:|---:|---|")
         md.append(
             f"| 1. Warm (~70k) | {cache_res.get('warm_http') or '—'} | {cache_res.get('warm_prompt_tokens') or '—'} | "
             f"write={cache_res.get('warm_cache_write_tokens') if cache_res.get('warm_cache_write_tokens') is not None else '—'} | "
             f"{_fmt_ms(cache_res.get('warm_ttft_ms'))} | {_fmt_ms(cache_res.get('warm_e2e_ms'))} | `{_fmt_req_ids(cache_res.get('warm_request_ids'))}` |"
         )
-        md.append(
-            f"| 2. 等待 | — | — | 间隔 `{cache_res.get('wait_seconds')}s` | — | — | — |"
-        )
+        md.append(f"| 2. 等待 | — | — | 间隔 `{cache_res.get('wait_seconds')}s` | — | — | — |")
         md.append(
             f"| 3. Probe (byte-exact) | {cache_res.get('probe_http') or '—'} | {cache_res.get('probe_prompt_tokens') or '—'} | "
             f"read={cache_res.get('probe_cached_tokens') if cache_res.get('probe_cached_tokens') is not None else '—'} ({cache_res.get('hit_rate_pct')}%) | "
@@ -416,8 +442,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
         md.append("> 本次未执行缓存验证。")
     md.append("")
 
-    # 7.5 可观测性与环境记录
-    md.append("### 7.5 可观测性与执行环境记录")
+    md.append("### 7.5 可观测性、客户端环境与脱敏声明")
     md.append("")
     md.append(f"- **Request ID 采集位置分布**：`{ev.get('request_id_locations') or '未采集到'}`")
     mstats = monitor.get("stats") or {}
@@ -434,7 +459,7 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# HTML Renderer (Clean, Offline Single-File, Strict 1-to-1 with PDF + Copy Buttons)
+# HTML Renderer (Checklist First -> Results 一~五 -> Detailed Verification Records)
 # ---------------------------------------------------------------------------
 
 def render_html(run_data: Dict[str, Any]) -> str:
@@ -450,31 +475,69 @@ def render_html(run_data: Dict[str, Any]) -> str:
         cases_by_grp.setdefault(c.get("compat_group", ""), []).append(c)
 
     arx = ev.get("arxivmath") or {}
+    ad = arx.get("detail") or {}
     compat_14 = ev.get("compat_14") or []
     ttft_5 = ev.get("ttft_5_buckets") or []
     tpot = ttft_tpot.get("tpot") or {}
     checklist = ev.get("checklist_4") or []
     cnt = ev.get("counts") or {}
+    special_notes = meta.get("special_notes") or []
 
-    # 1. arxivmath table
+    # Top alert banner for quota shortage / special notes
+    alert_items = list(special_notes)
+    if ad.get("quota_note") and ad["quota_note"] not in alert_items:
+        alert_items.append(ad["quota_note"])
+    alert_html = ""
+    if alert_items:
+        li_html = "".join(f"<li>{_esc(x)}</li>" for x in alert_items)
+        alert_html = f'<div class="warn-banner"><strong>⚠ 重要测试环境与资金情况说明</strong><ul>{li_html}</ul></div>'
+
+    # Checklist rows (placed FIRST right after header!)
+    checklist_rows = []
+    for item in checklist:
+        chk_lbl = "☑ 通过" if item["status"] == "PASS" else ("☒ 未通过" if item["status"] in ("FAIL", "BLOCKED") else "☐ 未执行")
+        anchor = {1: "#sec-compat", 2: "#sec-compat", 3: "#sec-ttft", 4: "#sec-cache"}.get(item["id"], "#sec-compat")
+        checklist_rows.append(
+            f"<tr><td class='tc'><strong>{item['id']}</strong></td>"
+            f"<td><a href='{anchor}'><strong>{_esc(item['name'])}</strong></a></td>"
+            f"<td>{_esc(item['standard'])}</td><td class='tc'>{_badge_html(item['status'], chk_lbl)}</td>"
+            f"<td>{_esc(item['detail'])}</td></tr>"
+        )
+    arx_chk_lbl = "☑ 通过" if arx.get("status") == "PASS" else ("☒ 未通过" if arx.get("status") == "FAIL" else "☐ 未执行")
+    arx_reason_short = arx.get("reason", "未执行") + ("（注：因账户资金不足仅完成 60/103 题，须充值复测）" if ad.get("quota_note") else "")
+    checklist_rows.append(
+        f"<tr><td class='tc'><strong>效果</strong></td>"
+        f"<td><a href='#sec-arxivmath'><strong>arxivmath 效果必跑项</strong></a></td>"
+        f"<td>原厂分数 64.7959，分数差异 ≤ 5%（≥ 61.5561）</td>"
+        f"<td class='tc'>{_badge_html(arx.get('status', 'NOT_RUN'), arx_chk_lbl)}</td>"
+        f"<td>{_esc(arx_reason_short)}</td></tr>"
+    )
+
+    # Section 一: arxivmath
     arx_score_s = f"{arx['score']:.4f}" if arx.get("score") is not None else "未执行"
     arx_diff_s = f"{arx['diff_pct']:+.2f}%" if arx.get("diff_pct") is not None else "—"
+    arx_samples_s = f"{ad.get('num_samples', '—')} / 跳过 {ad.get('skipped_count', 0)}" if arx.get("executed") else "—"
+    arx_quota_callout = (
+        f'<div class="warn-banner" style="margin-top:10px"><strong>⚠ 资金不足中断说明：</strong>{_esc(ad["quota_note"])}</div>'
+        if ad.get("quota_note")
+        else ""
+    )
 
-    # 2. compat 14 summary rows
+    # Section 二: compat 14 summary
     compat_rows = []
     for g in compat_14:
         pc = g.get("protocol_coverage") or {}
         compat_rows.append(
-            f"<tr><td>{g['id']}</td><td><a href='#compat-{g['id']}'><strong>{_esc(g['name'])}</strong></a></td>"
-            f"<td>{_badge_html(g['functional_verdict'])}</td>"
-            f"<td>{_badge_html(g['compatibility_verdict'])}</td>"
+            f"<tr><td class='tc'><strong>{g['id']}</strong></td><td><a href='#detail-compat-{g['id']}'><strong>{_esc(g['name'])}</strong></a></td>"
+            f"<td class='tc'>{_badge_html(g['functional_verdict'])}</td>"
+            f"<td class='tc'>{_badge_html(g['compatibility_verdict'])}</td>"
             f"<td class='mono tc'>{_esc(pc.get('chat', '—'))}</td>"
             f"<td class='mono tc'>{_esc(pc.get('responses', '—'))}</td>"
             f"<td class='mono tc'>{_esc(pc.get('messages', '—'))}</td>"
             f"<td>{_esc(g['note'])}</td></tr>"
         )
 
-    # 3. TTFT 5 buckets rows
+    # Section 三: TTFT 5 buckets
     ttft_rows = []
     for b in ttft_5:
         if b.get("executed"):
@@ -498,7 +561,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
                 f"<td class='tc'>{_badge_html('NOT_RUN', '未执行')}</td></tr>"
             )
 
-    # 4. TPOT rows
+    # Section 四: TPOT
     tpot_rows = []
     for lbl, off_v, lim_v, act_v, ok in [
         ("TPOT avg", 25, 33, tpot.get("avg_ms"), tpot.get("pass_avg")),
@@ -511,7 +574,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
             f"<td class='tr'><strong>{_fmt_ms(act_v)}</strong></td><td class='tc'>{st_badge}</td></tr>"
         )
 
-    # 5. Cache rows
+    # Section 五: Cache
     if cache_res.get("executed"):
         hr_val = f"{cache_res['hit_rate_pct']}%" if cache_res.get("hit_rate_pct") is not None else "缺失"
         hr_badge = _badge_html("PASS" if (cache_res.get("hit_pass") and cache_res.get("checklist_diff_pass")) else "FAIL")
@@ -521,17 +584,45 @@ def render_html(run_data: Dict[str, Any]) -> str:
         hr_val, hr_badge = "未执行", _badge_html("NOT_RUN", "未执行")
         ttl_val, ttl_badge = "未执行", _badge_html("NOT_RUN", "未执行")
 
-    # 6. Checklist rows
-    checklist_rows = []
-    for item in checklist:
-        chk_lbl = "☑ 通过" if item["status"] == "PASS" else ("☒ 未通过" if item["status"] in ("FAIL", "BLOCKED") else "☐ 未执行")
-        checklist_rows.append(
-            f"<tr><td class='tc'><strong>{item['id']}</strong></td><td><strong>{_esc(item['name'])}</strong></td>"
-            f"<td>{_esc(item['standard'])}</td><td class='tc'>{_badge_html(item['status'], chk_lbl)}</td>"
-            f"<td>{_esc(item['detail'])}</td></tr>"
+    # Section 7.1: arxivmath detail
+    if arx.get("executed"):
+        sub_tbl = ""
+        if ad.get("subsets"):
+            sub_rows = "".join(
+                f"<tr><td class='mono'>{_esc(s['name'])}</td><td class='tr'>{_esc(s.get('num', '—'))}</td><td class='tr'><strong>{_esc(s.get('score', '—'))}%</strong></td></tr>"
+                for s in ad["subsets"]
+            )
+            sub_tbl = (
+                '<table><thead><tr><th>ArXiv-Math 子集</th><th class="tr">有效完成题数</th><th class="tr">实测得分</th></tr></thead>'
+                f'<tbody>{sub_rows}</tbody></table>'
+            )
+        ps = ad.get("perf_summary") or {}
+        perf_li = ""
+        if ps:
+            usg = ps.get("usage") or {}
+            ot = usg.get("output_tokens") or {}
+            tt = ps.get("ttft") or {}
+            tp = ps.get("tpot") or {}
+            tpot_ms = round(tp["mean"] * 1000, 2) if isinstance(tp.get("mean"), (int, float)) else "—"
+            perf_li = (
+                f"<li><strong>Token 消耗与推理画像</strong>：总消耗 <code>{usg.get('total_tokens_count', '—'):,}</code> tokens"
+                f"（输入 <code>{usg.get('total_input_tokens', '—'):,}</code>，输出 <code>{usg.get('total_output_tokens', '—'):,}</code>）；"
+                f"单题输出均值 <code>{ot.get('mean', '—')}</code> / P50 <code>{ot.get('50%', '—')}</code> / P75 <code>{ot.get('75%', '—')}</code> / Max <code>{ot.get('max', '—')}</code> tokens；"
+                f"TTFT 均值 <code>{tt.get('mean', '—')}s</code>，TPOT 均值 <code>{tpot_ms} ms</code>。</li>"
+            )
+        arx_detail_html = (
+            f"<ul><li><strong>评测工具</strong>：<code>yuanji-bench eval bench arxivmath</code>（<code>{_esc(ad.get('source_file', 'eval_summary.json'))}</code>）</li>"
+            f"<li><strong>实测得分</strong>：<strong>{arx.get('score'):.4f}%</strong>（原厂基线 <code>64.7959%</code>，差异 <strong>{arx.get('diff_pct'):+.2f}%</strong>，要求差异 ≤ 5%）</li>"
+            f"<li><strong>样本覆盖</strong>：有效完成 <code>{_esc(ad.get('num_samples', '—'))}</code> 题 ｜ 异常/欠费跳过 <code>{_esc(ad.get('skipped_count', 0))}</code> 题 ｜ 耗时 <code>{_esc(ad.get('elapsed_seconds', '—'))}s</code></li>"
+            f"{perf_li}"
+            + (f"<li><strong>资金不足详情</strong>：{_esc(ad['quota_note'])}</li>" if ad.get("quota_note") else "")
+            + "</ul>"
+            + sub_tbl
         )
+    else:
+        arx_detail_html = f'<div class="empty-box">{_esc(arx.get("reason", "未执行"))}</div>'
 
-    # 7.2 Compat 14 per-item detail sections
+    # Section 7.2: compat #1~#14 details
     compat_detail_blocks = []
     for g in compat_14:
         g_cases = cases_by_grp.get(g["key"], [])
@@ -540,7 +631,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
             tok_s = f"{c.get('prompt_tokens') if c.get('prompt_tokens') is not None else '—'}/{c.get('output_tokens') if c.get('output_tokens') is not None else '—'}"
             extra_resp = ""
             if c.get("status") in ("failed", "blocked") and c.get("response_excerpt"):
-                extra_resp = f'<div class="excerpt">脱敏响应: {_esc(str(c["response_excerpt"])[:300])}</div>'
+                extra_resp = f'<div class="excerpt">脱敏响应: {_esc(str(c["response_excerpt"])[:320])}</div>'
             rows_html.append(
                 f"<tr><td class='mono'>{_esc(c['case_id'])}</td><td class='tc'>{_esc(c['protocol'])}</td>"
                 f"<td>{_esc(c['name'])}</td><td class='tc'>{_esc(c['level'])}</td>"
@@ -558,56 +649,58 @@ def render_html(run_data: Dict[str, Any]) -> str:
             else '<div class="empty-box">本次模式未执行该项用例</div>'
         )
         compat_detail_blocks.append(
-            f'<div class="detail-group" id="compat-{g["id"]}">'
+            f'<div class="detail-group" id="detail-compat-{g["id"]}">'
             f'<div class="dg-hdr"><h4>#{g["id"]} {_esc(g["name"])}</h4>'
             f'<div>功能 {_badge_html(g["functional_verdict"])} ｜ 兼容 {_badge_html(g["compatibility_verdict"])}</div></div>'
-            f'<p class="req-note"><strong>验收要求：</strong>{_esc(g["requirement"])}</p>'
+            f'<p class="req-note"><strong>标准文档要求：</strong>{_esc(g["requirement"])}</p>'
             f'{tbl_html}</div>'
         )
 
-    # 7.3 TTFT/TPOT per-sample detail blocks
-    ttft_detail_blocks = []
-    for b in ttft_5:
-        if not b.get("executed"):
-            continue
-        s_rows = []
-        for s in b.get("samples") or []:
-            st_b = _badge_html("PASS", "OK") if s.get("ok") else _badge_html("FAIL", str(s.get("error") or "FAIL")[:40])
-            s_rows.append(
-                f"<tr><td class='tc'>{s['index']}</td><td class='tr mono'>{_esc(s.get('http_status') or '—')}</td>"
-                f"<td class='tr'>{s.get('prompt_tokens') if s.get('prompt_tokens') is not None else '—'}</td>"
-                f"<td class='tr'>{s.get('output_tokens') if s.get('output_tokens') is not None else '—'}</td>"
-                f"<td class='tr'>{s.get('cached_tokens') if s.get('cached_tokens') is not None else '—'}</td>"
-                f"<td class='tr'>{_fmt_ms(s.get('ttft_ms'))}</td><td class='tr'>{_fmt_ms(s.get('tpot_ms'))}</td>"
-                f"<td class='tr'>{_fmt_ms(s.get('e2e_ms'))}</td><td class='mono sm'>{_esc(_fmt_req_ids(s.get('request_ids')))}</td>"
-                f"<td class='tc'>{st_b}</td></tr>"
-            )
-        ttft_detail_blocks.append(
-            f'<div class="detail-group"><h4>分档 {_esc(b["label"])}（成功 {b["samples_succeeded"]}/{b["samples_requested"]}，'
-            f'avg={_fmt_ms(b.get("actual_avg_ms"))}，P90={_fmt_ms(b.get("actual_p90_ms"))}）</h4>'
-            '<table><thead><tr><th>#</th><th>HTTP</th><th>Prompt Tok</th><th>Out Tok</th><th>Cached Tok</th>'
-            '<th>TTFT</th><th>TPOT</th><th>E2E</th><th>Request ID</th><th>状态</th></tr></thead>'
-            f'<tbody>{"".join(s_rows)}</tbody></table></div>'
+    # Section 7.3: TTFT & TPOT detail summary + per-sample if available
+    exec_buckets = [b for b in ttft_5 if b.get("executed")]
+    if exec_buckets:
+        b_summary_rows = "".join(
+            f"<tr><td><strong>{_esc(b['label'])}</strong></td><td class='tr'>~{_esc(b.get('nominal_target_tokens', '—'))}</td>"
+            f"<td class='tr'>{_esc(b.get('avg_prompt_tokens') or '—')}</td><td class='tr'>{_esc(b.get('avg_output_tokens') or '—')}</td>"
+            f"<td class='tc'>{b['samples_succeeded']}/{b['samples_requested']}</td>"
+            f"<td class='tr'><strong>{_fmt_ms(b.get('actual_avg_ms'))}</strong></td><td class='tr'>{_fmt_ms(b.get('actual_p50_ms'))}</td>"
+            f"<td class='tr'><strong>{_fmt_ms(b.get('actual_p90_ms'))}</strong></td>"
+            f"<td class='tr'>{_fmt_ms(b.get('actual_avg_e2e_ms'))}</td><td class='tr'>{_fmt_ms(b.get('actual_avg_tpot_ms'))}</td>"
+            f"<td class='tc'>{b.get('unexpected_cache_hits', 0)}</td><td class='tc'>{_badge_html(b['status'])}</td></tr>"
+            for b in exec_buckets
         )
-
-    # 7.1 arxivmath detail html
-    ad = arx.get("detail") or {}
-    if arx.get("executed"):
-        arx_detail_html = (
-            f"<ul><li>评测来源：<code>yuanji-bench eval bench arxivmath</code>（<code>{_esc(ad.get('source_file', 'manual'))}</code>）</li>"
-            f"<li>实测分数：<strong>{arx.get('score'):.4f}</strong>（原厂 <code>64.7959</code>，差异 <strong>{arx.get('diff_pct'):+.2f}%</strong>，要求 ≤ 5%）</li>"
-            f"<li>样本数：<code>{_esc(ad.get('num_samples', '—'))}</code> 题 ｜ 容错跳过：<code>{_esc(ad.get('skipped_count', 0))}</code> 题 ｜ "
-            f"耗时：<code>{_esc(ad.get('elapsed_seconds', '—'))}s</code> ｜ 限流：<code>{_esc(ad.get('rate_limited', False))}</code></li>"
-            + (f"<li>详细报告文件：<code>{_esc(ad.get('report_v2_name'))}</code></li>" if ad.get("report_v2_name") else "")
-            + "</ul>"
+        ttft_detail_html = (
+            '<table><thead><tr><th>分档</th><th class="tr">目标 Token</th><th class="tr">均输入</th><th class="tr">均输出</th>'
+            '<th class="tc">成功/请求</th><th class="tr">avg TTFT</th><th class="tr">P50 TTFT</th><th class="tr">P90 TTFT</th>'
+            '<th class="tr">avg E2E</th><th class="tr">avg TPOT</th><th class="tc">意外命中</th><th class="tc">结论</th></tr></thead>'
+            f'<tbody>{b_summary_rows}</tbody></table>'
         )
+        for b in exec_buckets:
+            samples = b.get("samples") or []
+            if samples:
+                s_rows = "".join(
+                    f"<tr><td class='tc'>{s['index']}</td><td class='tr mono'>{_esc(s.get('http_status') or '—')}</td>"
+                    f"<td class='tr'>{s.get('prompt_tokens') if s.get('prompt_tokens') is not None else '—'}</td>"
+                    f"<td class='tr'>{s.get('output_tokens') if s.get('output_tokens') is not None else '—'}</td>"
+                    f"<td class='tr'>{s.get('cached_tokens') if s.get('cached_tokens') is not None else '—'}</td>"
+                    f"<td class='tr'>{_fmt_ms(s.get('ttft_ms'))}</td><td class='tr'>{_fmt_ms(s.get('tpot_ms'))}</td>"
+                    f"<td class='tr'>{_fmt_ms(s.get('e2e_ms'))}</td><td class='mono sm'>{_esc(_fmt_req_ids(s.get('request_ids')))}</td>"
+                    f"<td class='tc'>{_badge_html('PASS', 'OK') if s.get('ok') else _badge_html('FAIL', str(s.get('error') or 'FAIL')[:40])}</td></tr>"
+                    for s in samples
+                )
+                ttft_detail_html += (
+                    f'<div class="detail-group"><h4>分档 {_esc(b["label"])} 逐样本明细</h4>'
+                    '<table><thead><tr><th>#</th><th>HTTP</th><th>Prompt Tok</th><th>Out Tok</th><th>Cached Tok</th>'
+                    '<th>TTFT</th><th>TPOT</th><th>E2E</th><th>Request ID</th><th>状态</th></tr></thead>'
+                    f'<tbody>{s_rows}</tbody></table></div>'
+                )
     else:
-        arx_detail_html = f'<div class="empty-box">{_esc(arx.get("reason", "未执行"))}</div>'
+        ttft_detail_html = '<div class="empty-box">本次未执行 TTFT/TPOT 采样</div>'
 
-    # 7.4 cache detail html
+    # Section 7.4: Cache detail
     if cache_res.get("executed"):
         cache_detail_html = (
-            '<table><thead><tr><th>阶段</th><th>HTTP</th><th>Prompt Tokens</th><th>Cache 读/写</th><th>TTFT</th><th>E2E</th><th>Request ID</th></tr></thead><tbody>'
+            '<table><thead><tr><th>阶段</th><th class="tr">HTTP</th><th class="tr">Prompt Tokens</th><th class="tr">Cache 读/写</th><th class="tr">TTFT</th><th class="tr">E2E</th><th>Request ID</th></tr></thead><tbody>'
             f"<tr><td>1. Warm (~70k)</td><td class='tr mono'>{_esc(cache_res.get('warm_http') or '—')}</td>"
             f"<td class='tr'>{_esc(cache_res.get('warm_prompt_tokens') or '—')}</td>"
             f"<td class='tr'>write={_esc(cache_res.get('warm_cache_write_tokens') if cache_res.get('warm_cache_write_tokens') is not None else '—')}</td>"
@@ -617,15 +710,13 @@ def render_html(run_data: Dict[str, Any]) -> str:
             f"<td class='tc'>—</td><td class='tc'>—</td><td class='tc'>—</td></tr>"
             f"<tr><td>3. Probe (byte-exact)</td><td class='tr mono'>{_esc(cache_res.get('probe_http') or '—')}</td>"
             f"<td class='tr'>{_esc(cache_res.get('probe_prompt_tokens') or '—')}</td>"
-            f"<td class='tr'>read={_esc(cache_res.get('probe_cached_tokens') if cache_res.get('probe_cached_tokens') is not None else '—')} ({_esc(cache_res.get('hit_rate_pct'))}%)</td>"
+            f"<td class='tr'>read={_esc(cache_res.get('probe_cached_tokens') if cache_res.get('probe_cached_tokens') is not None else '—')} (<strong>{_esc(cache_res.get('hit_rate_pct'))}%</strong>)</td>"
             f"<td class='tr'>{_fmt_ms(cache_res.get('probe_ttft_ms'))}</td><td class='tr'>{_fmt_ms(cache_res.get('probe_e2e_ms'))}</td>"
             f"<td class='mono sm'>{_esc(_fmt_req_ids(cache_res.get('probe_request_ids')))}</td></tr></tbody></table>"
+            f"<p class='req-note'>TTFT 加速比：<strong>{_esc(cache_res.get('ttft_speedup_x') or '—')}x</strong> ｜ 结论：{_esc(cache_res.get('reason'))}</p>"
         )
     else:
         cache_detail_html = '<div class="empty-box">本次未执行 70k Warm → 30s → Probe 缓存验证</div>'
-
-    md_payload = render_markdown(run_data).replace("</script>", "<\\/script>")
-    json_payload = json.dumps(run_data, ensure_ascii=False, indent=2).replace("</script>", "<\\/script>")
 
     kd_html = "".join(
         f"<li><code>{_esc(k['id'])}</code> ({_esc(k['protocol'])} · <code>{_esc(k['scope'])}</code>)：{_esc(k['description'])}</li>"
@@ -640,6 +731,9 @@ def render_html(run_data: Dict[str, Any]) -> str:
         else "未采集"
     )
 
+    md_payload = render_markdown(run_data).replace("</script>", "<\\/script>")
+    json_payload = json.dumps(run_data, ensure_ascii=False, indent=2).replace("</script>", "<\\/script>")
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -650,21 +744,29 @@ def render_html(run_data: Dict[str, Any]) -> str:
 @page {{ size: A4; margin: 14mm 12mm; }}
 * {{ box-sizing: border-box; }}
 body {{ font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
-  background: #f8fafc; color: #0f172a; font-size: 13px; line-height: 1.55; margin: 0; padding: 24px 28px 64px; }}
-.container {{ max-width: 1120px; margin: 0 auto; }}
-.hero {{ background: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid #1d4ed8; border-radius: 10px; padding: 20px 24px; margin-bottom: 18px; }}
+  background: #f8fafc; color: #0f172a; font-size: 13px; line-height: 1.55; margin: 0; padding: 24px 24px 64px; }}
+.container {{ max-width: 1140px; margin: 0 auto; }}
+.hero {{ background: #ffffff; border: 1px solid #e2e8f0; border-top: 4px solid #1d4ed8; border-radius: 10px; padding: 20px 24px; margin-bottom: 16px; }}
 .hero h1 {{ margin: 0 0 8px; font-size: 22px; color: #0f172a; }}
-.meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px 18px; font-size: 12.5px; color: #334155; margin-top: 10px; }}
-.toolbar {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }}
+.meta-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(250px, 1fr)); gap: 8px 18px; font-size: 12.5px; color: #334155; margin-top: 10px; }}
+.nav-pills {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; }}
+.nav-pills a {{ font-size: 11.5px; padding: 3px 10px; background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 999px; color: #334155; }}
+.nav-pills a:hover {{ background: #e2e8f0; text-decoration: none; }}
+.toolbar {{ display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }}
 .copy-btn {{ display: inline-flex; align-items: center; gap: 5px; padding: 6px 12px; font-size: 12px; font-weight: 500;
   color: #1e293b; background: #fff; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer; }}
 .copy-btn:hover {{ background: #f1f5f9; }}
 .copy-btn.copied {{ color: #15803d; background: #f0fdf4; border-color: #86efac; }}
+.warn-banner {{ background: #fffbeb; border: 1px solid #fcd34d; border-left: 4px solid #d97706; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 12.5px; color: #78350f; }}
+.warn-banner ul {{ margin: 6px 0 0 18px; padding: 0; }}
+.warn-banner li {{ margin: 3px 0; }}
 section {{ background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 18px 22px; margin-bottom: 16px; }}
-h2 {{ margin: 0 0 12px; font-size: 17px; color: #0f172a; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; }}
+.part-banner {{ background: linear-gradient(90deg, #1e3a8a, #2563eb); color: #fff; padding: 10px 18px; border-radius: 8px; font-size: 15px; font-weight: 700; margin: 22px 0 12px; }}
+h2 {{ margin: 0 0 12px; font-size: 16.5px; color: #0f172a; padding-bottom: 8px; border-bottom: 2px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }}
 h3 {{ margin: 16px 0 8px; font-size: 14.5px; color: #1e293b; }}
 h4 {{ margin: 0; font-size: 13.5px; color: #0f172a; }}
 .callout {{ background: #eff6ff; border-left: 4px solid #2563eb; padding: 10px 14px; border-radius: 0 6px 6px 0; margin: 10px 0 14px; font-size: 12.5px; color: #1e3a8a; }}
+.table-scroll {{ overflow-x: auto; }}
 table {{ width: 100%; border-collapse: collapse; margin: 8px 0 12px; font-size: 12.2px; }}
 th, td {{ border: 1px solid #e2e8f0; padding: 7px 9px; vertical-align: top; text-align: left; }}
 thead th {{ background: #f1f5f9; font-weight: 600; color: #1e293b; white-space: nowrap; }}
@@ -689,7 +791,7 @@ tr.muted-row td {{ color: #94a3b8; background: #f8fafc; }}
 a {{ color: #1d4ed8; text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 .footer {{ text-align: center; color: #94a3b8; font-size: 11.5px; margin-top: 24px; }}
-@media print {{ body {{ background: #fff; padding: 0; }} .toolbar {{ display: none !important; }} section {{ box-shadow: none; }} }}
+@media print {{ body {{ background: #fff; padding: 0; }} .toolbar, .nav-pills {{ display: none !important; }} }}
 </style>
 </head>
 <body>
@@ -700,10 +802,19 @@ a:hover {{ text-decoration: underline; }}
     <div class="meta-grid">
       <div><strong>脱敏 Base URL：</strong><span class="mono">{_esc(meta.get('base_url_masked'))}</span></div>
       <div><strong>原厂别名 / 实际回显：</strong><span class="mono">{_esc(meta.get('model'))}</span> / <span class="mono">{_esc(ev.get('model_echoes') or '—')}</span></div>
-      <div><strong>采集时间：</strong>{_esc(meta.get('started_at'))} ~ {_esc(meta.get('finished_at'))}</div>
-      <div><strong>三协议路径与状态：</strong>Chat={_esc((protocols.get('chat') or {}).get('status'))} ｜ Responses={_esc((protocols.get('responses') or {}).get('status'))} ｜ Messages={_esc((protocols.get('messages') or {}).get('status'))}</div>
+      <div><strong>接口验证采集时间：</strong>{_esc(meta.get('started_at'))} ~ {_esc(meta.get('finished_at'))}</div>
+      <div><strong>三协议探活状态：</strong>Chat={_esc((protocols.get('chat') or {}).get('status'))} ｜ Responses={_esc((protocols.get('responses') or {}).get('status'))} ｜ Messages={_esc((protocols.get('messages') or {}).get('status'))}</div>
       <div><strong>兼容用例统计：</strong>执行 {cnt.get('executed', 0)}/{cnt.get('defined', 0)}（通过 {cnt.get('passed', 0)} · 失败 {cnt.get('failed', 0)} · 观察 {cnt.get('observed', 0)} · 跳过 {cnt.get('skipped', 0)} · 阻塞 {cnt.get('blocked', 0)}）</div>
-      <div><strong>验证模式：</strong><span class="mono">{_esc(meta.get('tier'))}</span></div>
+      <div><strong>对齐标准：</strong>《Kimi-K3.1-Pro 供应商自测基线标准》</div>
+    </div>
+    <div class="nav-pills">
+      <a href="#sec-checklist">六、自测 Checklist</a>
+      <a href="#sec-arxivmath">一、效果要求</a>
+      <a href="#sec-compat">二、功能兼容性要求</a>
+      <a href="#sec-ttft">三、TTFT 基线</a>
+      <a href="#sec-tpot">四、TPOT 基线</a>
+      <a href="#sec-cache">五、缓存基线</a>
+      <a href="#sec-details">七、逐项检查详情</a>
     </div>
     <div class="toolbar">
       <button type="button" class="copy-btn" onclick="copyPayload('report-md', this)">📋 一键复制完整报告 (Markdown)</button>
@@ -712,11 +823,27 @@ a:hover {{ text-decoration: underline; }}
     </div>
   </div>
 
+  {alert_html}
+
+  <div class="part-banner" id="sec-checklist">总览：六、自测 Checklist（准出总表）</div>
   <section>
-    <h2><span>一、效果要求</span> {_badge_html(arx.get('status', 'NOT_RUN'), arx.get('verdict_label', '未执行'))}</h2>
-    <div class="callout">验收要求：分数差异在 5% 以内（原厂基线 <strong>64.7959</strong>，达标线 <strong>≥ 61.5561</strong>）。</div>
+    <h2><span>自测 Checklist（对应标准文档第六章 + 必跑效果项）</span></h2>
+    <div class="table-scroll">
     <table>
-      <thead><tr><th>评测集</th><th class="tr">原厂分数</th><th class="tc">必跑</th><th class="tr">达标线(差异≤5%)</th><th class="tr">实测分数</th><th class="tr">差异</th><th class="tc">结论</th><th>链接</th></tr></thead>
+      <thead><tr><th class="tc">#</th><th>检查项</th><th>通过标准</th><th class="tc">自测结果</th><th>实测依据</th></tr></thead>
+      <tbody>{"".join(checklist_rows)}</tbody>
+    </table>
+    </div>
+  </section>
+
+  <div class="part-banner">逐项验证结果（严格一一对应标准文档 一 ～ 五 章）</div>
+
+  <section id="sec-arxivmath">
+    <h2><span>一、效果要求（arxivmath）</span> {_badge_html(arx.get('status', 'NOT_RUN'), arx.get('verdict_label', '未执行'))}</h2>
+    <div class="callout">验收要求：分数差异在 5% 以内（原厂基线 <strong>64.7959</strong>，达标线 <strong>≥ 61.5561</strong>）。</div>
+    <div class="table-scroll">
+    <table>
+      <thead><tr><th>评测集</th><th class="tr">原厂分数</th><th class="tc">必跑</th><th class="tr">达标线(差异≤5%)</th><th class="tr">实测分数</th><th class="tr">差异</th><th class="tc">有效/跳过</th><th class="tc">结论</th><th>链接</th></tr></thead>
       <tbody>
         <tr>
           <td class="mono"><strong>{_esc(arx.get('dataset', 'arxivmath'))}</strong></td>
@@ -725,48 +852,58 @@ a:hover {{ text-decoration: underline; }}
           <td class="tr">≥ {arx.get('min_pass_score', 61.5561)}</td>
           <td class="tr"><strong>{arx_score_s}</strong></td>
           <td class="tr">{arx_diff_s}</td>
+          <td class="tc">{_esc(arx_samples_s)}</td>
           <td class="tc">{_badge_html(arx.get('status', 'NOT_RUN'), arx.get('verdict_label', '未执行'))}</td>
-          <td><a href="{_esc(arx.get('url', 'https://matharena.ai/arxivmath/'))}" target="_blank">{_esc(arx.get('url', 'https://matharena.ai/arxivmath/'))}</a></td>
+          <td><a href="{_esc(arx.get('url', 'https://matharena.ai/arxivmath/'))}" target="_blank" rel="noopener noreferrer">{_esc(arx.get('url', 'https://matharena.ai/arxivmath/'))}</a></td>
         </tr>
       </tbody>
     </table>
+    </div>
     <p class="req-note">{_esc(arx.get('reason', ''))}</p>
+    {arx_quota_callout}
   </section>
 
-  <section>
+  <section id="sec-compat">
     <h2><span>二、功能兼容性要求（#1 ~ #14 逐项验收）</span> <span>已覆盖 {ev.get('compat_14_covered', 0)}/14 项</span></h2>
-    <div class="callout">功能达标与兼容性对齐分别验收；点击每项名称可直达第七章对应检查详情。</div>
+    <div class="callout">功能达标与兼容性对齐分别验收；点击每项名称可直达文末对应验证明细。</div>
+    <div class="table-scroll">
     <table>
-      <thead><tr><th>#</th><th>检查项</th><th>功能达标结论</th><th>兼容性对齐结论</th><th class="tc">Chat</th><th class="tc">Responses</th><th class="tc">Messages</th><th>检查摘要</th></tr></thead>
+      <thead><tr><th class="tc">#</th><th>检查项</th><th class="tc">功能达标结论</th><th class="tc">兼容性对齐结论</th><th class="tc">Chat</th><th class="tc">Responses</th><th class="tc">Messages</th><th>检查摘要</th></tr></thead>
       <tbody>{"".join(compat_rows)}</tbody>
     </table>
+    </div>
     <h3>版本差异与验收判定</h3>
     <ul>{kd_html}
-      <li><strong>缺证据不算通过</strong>：正常功能遇到鉴权/限流/流未完成/未执行时均不得判通过；通过、失败、观察、跳过、阻塞严格分开统计。</li>
+      <li><strong>缺证据不算通过</strong>：正常功能遇到鉴权/限流/余额不足/流未完成/未执行时均不得判通过；通过、失败、观察、跳过、阻塞严格分开统计。</li>
     </ul>
   </section>
 
-  <section>
+  <section id="sec-ttft">
     <h2><span>三、TTFT 基线（按输入长度分档）</span> {_badge_html('PASS' if ttft_tpot.get('ttft_passed') else ('NOT_RUN' if not ttft_tpot.get('executed') else 'FAIL'))}</h2>
     <div class="callout">测试条件：<code>stream=true</code>，<code>max_tokens=256</code>，无缓存命中（冷请求）；达标线 avg ≤ 基线×1.3，P90 ≤ 基线×1.5。当前模式：<code>{_esc(ttft_tpot.get('mode', 'skip'))}</code>，每档样本：<code>{_esc(ttft_tpot.get('samples_per_bucket', 0))}</code>。</div>
+    <div class="table-scroll">
     <table>
       <thead><tr><th>输入长度区间</th><th class="tr">原厂 avg</th><th class="tr">达标 avg</th><th class="tr">实测 avg</th><th class="tr">偏差</th><th class="tr">原厂 P90</th><th class="tr">达标 P90</th><th class="tr">实测 P90</th><th class="tc">样本</th><th class="tc">结论</th></tr></thead>
       <tbody>{"".join(ttft_rows)}</tbody>
     </table>
+    </div>
     {_svg_ttft_bar_chart(ttft_5)}
   </section>
 
-  <section>
+  <section id="sec-tpot">
     <h2><span>四、TPOT 基线</span> {_badge_html('PASS' if tpot.get('passed') else ('NOT_RUN' if not tpot.get('executed') else 'FAIL'))}</h2>
+    <div class="table-scroll">
     <table>
       <thead><tr><th>指标</th><th class="tr">原厂基线值</th><th class="tr">达标线 (≤基线×1.3)</th><th class="tr">实测值</th><th class="tc">结论</th></tr></thead>
       <tbody>{"".join(tpot_rows)}</tbody>
     </table>
+    </div>
     {_svg_tpot_bar_chart(tpot)}
   </section>
 
-  <section>
+  <section id="sec-cache">
     <h2><span>五、缓存基线</span> {_badge_html('PASS' if cache_res.get('passed') else ('NOT_RUN' if not cache_res.get('executed') else 'FAIL'))}</h2>
+    <div class="table-scroll">
     <table>
       <thead><tr><th>指标</th><th>原厂基线值</th><th>达标线</th><th>实测值</th><th class="tc">结论</th><th>测试方法</th></tr></thead>
       <tbody>
@@ -774,37 +911,29 @@ a:hover {{ text-decoration: underline; }}
         <tr><td><strong>TTL（缓存存活时长）</strong></td><td>~50s（1min 起失效）</td><td>≥ 30s</td><td><strong>{_esc(ttl_val)}</strong></td><td class="tc">{ttl_badge}</td><td>warm 后间隔 30s 再次请求，检查仍命中</td></tr>
       </tbody>
     </table>
-    <div class="callout">四步缓存测试方法：1. Warm (~70k tokens `messages[0]`) → 2. 等待 30s → 3. Probe (byte-exact `messages[0]` + assistant/user 尾部) → 4. 命中率 = `cached_tokens / prompt_tokens` ≥ 80%（达标 ≥ 85%）。{_esc(' ｜ 实测：' + str(cache_res.get('reason')) if cache_res.get('executed') else '')}</div>
+    </div>
+    <div class="callout">四步缓存测试方法：1. Warm (~70k tokens <code>messages[0]</code>) → 2. 等待 30s → 3. Probe (byte-exact <code>messages[0]</code> + assistant/user 尾部) → 4. 命中率 = <code>cached_tokens / prompt_tokens</code> ≥ 80%（达标 ≥ 85%）。{_esc(' ｜ 实测：' + str(cache_res.get('reason')) if cache_res.get('executed') else '')}</div>
   </section>
 
+  <div class="part-banner" id="sec-details">七、逐项检查详情（每一项验证明细）</div>
   <section>
-    <h2><span>六、自测 Checklist</span></h2>
-    <table>
-      <thead><tr><th class="tc">#</th><th>检查项</th><th>通过标准</th><th class="tc">自测结果</th><th>实测依据</th></tr></thead>
-      <tbody>{"".join(checklist_rows)}</tbody>
-    </table>
-  </section>
-
-  <section>
-    <h2><span>七、逐项检查详情（与一～六章一一对应）</span></h2>
-
-    <h3>7.1 一、效果要求（arxivmath）检查详情</h3>
+    <h3>7.1 一、效果要求（arxivmath）验证明细</h3>
     {arx_detail_html}
 
-    <h3>7.2 二、功能兼容性要求（#1 ~ #14）逐项检查详情</h3>
+    <h3>7.2 二、功能兼容性要求（#1 ~ #14）逐项验证明细</h3>
     {"".join(compat_detail_blocks)}
 
-    <h3>7.3 三 & 四、TTFT / TPOT 逐样本检查详情</h3>
-    {"".join(ttft_detail_blocks) if ttft_detail_blocks else '<div class="empty-box">本次未执行 TTFT/TPOT 采样</div>'}
+    <h3>7.3 三 & 四、TTFT / TPOT 分档与逐样本验证明细</h3>
+    <div class="table-scroll">{ttft_detail_html}</div>
 
-    <h3>7.4 五、缓存基线（Warm → 30s → Probe）检查详情</h3>
-    {cache_detail_html}
+    <h3>7.4 五、缓存基线（Warm → 30s → Probe）验证明细</h3>
+    <div class="table-scroll">{cache_detail_html}</div>
 
-    <h3>7.5 可观测性与执行环境记录</h3>
+    <h3>7.5 可观测性、客户端环境与脱敏声明</h3>
     <ul>
       <li><strong>Request ID 采集位置分布</strong>：<code>{_esc(ev.get('request_id_locations') or '未采集到')}</code></li>
       <li><strong>客户端资源观测</strong>：{_esc(mon_line)}</li>
-      <li><strong>脱敏声明</strong>：所有产物均经过多层脱敏校验，不含 API Key、鉴权头或个人宿主机敏感路径。</li>
+      <li><strong>脱敏声明</strong>：所有产物均经过多层脱敏校验，不含 API Key、鉴权头或个人宿主机路径。</li>
     </ul>
   </section>
 

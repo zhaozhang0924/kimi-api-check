@@ -148,12 +148,12 @@ class TestEndToEndMockVerification(unittest.TestCase):
                     txt = (out_path / fn).read_text(encoding="utf-8")
                     self.assertEqual(verify_no_secret_leak(txt, [secret]), [])
                     chapters = [
+                        "六、自测 Checklist",
                         "一、效果要求",
                         "二、功能兼容性要求",
                         "三、TTFT 基线",
                         "四、TPOT 基线",
                         "五、缓存基线",
-                        "六、自测 Checklist",
                         "七、逐项检查详情",
                     ]
                     positions = [txt.find(c) for c in chapters]

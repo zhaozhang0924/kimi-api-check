@@ -552,12 +552,12 @@ def _cmd_selftest(args: argparse.Namespace) -> int:
         for fn in ("report.md", "report.html"):
             txt = (out_path / fn).read_text(encoding="utf-8")
             positions = [
+                txt.find("六、自测 Checklist"),
                 txt.find("一、效果要求"),
                 txt.find("二、功能兼容性要求"),
                 txt.find("三、TTFT 基线"),
                 txt.find("四、TPOT 基线"),
                 txt.find("五、缓存基线"),
-                txt.find("六、自测 Checklist"),
                 txt.find("七、逐项检查详情"),
             ]
             assert all(p != -1 for p in positions) and positions == sorted(positions), f"1-to-1 chapter order broken in {fn}: {positions}"
