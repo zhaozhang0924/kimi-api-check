@@ -287,6 +287,8 @@ def render_markdown(run_data: Dict[str, Any]) -> str:
     )
     md.append("")
     md.append(f"- **判定说明**：{arx.get('reason', '—')}")
+    if ad.get("analysis_note"):
+        md.append(f"- **截断与断流原因说明**：{ad['analysis_note']}")
     if ad.get("quota_note"):
         md.append(f"- **⚠ 资金不足说明**：{ad['quota_note']}")
     md.append("")
@@ -572,6 +574,11 @@ def render_html(run_data: Dict[str, Any]) -> str:
     arx_score_s = f"{arx['score']:.4f}" if arx.get("score") is not None else "未执行"
     arx_diff_s = f"{arx['diff_pct']:+.2f}%" if arx.get("diff_pct") is not None else "—"
     arx_samples_s = f"{ad.get('num_samples', '—')} / 跳过 {ad.get('skipped_count', 0)}" if arx.get("executed") else "—"
+    arx_analysis_html = (
+        f'<p class="req-note"><strong>截断与断流原因说明：</strong>{_esc(ad["analysis_note"])}</p>'
+        if ad.get("analysis_note")
+        else ""
+    )
     arx_quota_callout = (
         f'<div class="note-box" style="margin-top:10px"><strong>资金不足中断说明：</strong>{_esc(ad["quota_note"])}</div>'
         if ad.get("quota_note")
@@ -670,6 +677,7 @@ def render_html(run_data: Dict[str, Any]) -> str:
             f"<li><strong>实测得分</strong>：<strong>{arx.get('score'):.4f}%</strong>（原厂基线 <code>64.7959%</code>，差异 <strong>{arx.get('diff_pct'):+.2f}%</strong>，要求差异 ≤ 5%）</li>"
             f"<li><strong>样本覆盖</strong>：有效完成 <code>{_esc(ad.get('num_samples', '—'))}</code> 题 ｜ 异常/欠费跳过 <code>{_esc(ad.get('skipped_count', 0))}</code> 题 ｜ 耗时 <code>{_esc(ad.get('elapsed_seconds', '—'))}s</code></li>"
             f"{perf_li}"
+            + (f"<li><strong>截断与断流原因说明</strong>：{_esc(ad['analysis_note'])}</li>" if ad.get("analysis_note") else "")
             + (f"<li><strong>资金不足详情</strong>：{_esc(ad['quota_note'])}</li>" if ad.get("quota_note") else "")
             + "</ul>"
             + sub_tbl
@@ -939,6 +947,7 @@ a:hover {{ text-decoration: underline; }}
     </table>
     </div>
     <p class="req-note">{_esc(arx.get('reason', ''))}</p>
+    {arx_analysis_html}
     {arx_quota_callout}
   </section>
 
